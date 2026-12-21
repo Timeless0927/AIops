@@ -1,0 +1,22 @@
+FROM docker.io/library/python:3.11-slim-bookworm@sha256:8fb0b110b022c70cbe09d3ff1fb313654f31f9c814abb0d48180af56d906a199
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 NO_COLOR=1
+COPY wheels/ /wheels/
+COPY requirements-dsh.txt /app/requirements-dsh.txt
+COPY deploy/dsh/requirements-linux-amd64.lock /app/deploy/dsh/requirements-linux-amd64.lock
+RUN python -m pip install --no-cache-dir --no-index --find-links=/wheels --require-hashes -r /app/deploy/dsh/requirements-linux-amd64.lock && rm -rf /wheels && useradd --uid 10001 --create-home dsh && mkdir -p /data/dsh /data/work /data/runtime && chown -R 10001:10001 /data
+COPY aiops/__init__.py /app/aiops/__init__.py
+COPY aiops/contracts/ /app/aiops/contracts/
+COPY aiops/k8s/__init__.py /app/aiops/k8s/__init__.py
+COPY aiops/k8s/command_envelope.py /app/aiops/k8s/command_envelope.py
+COPY aiops/k8s/result_envelope.py /app/aiops/k8s/result_envelope.py
+COPY aiops/k8s/tool_contract.py /app/aiops/k8s/tool_contract.py
+# The shared contracts initializer eagerly imports these pure validation helpers.
+COPY aiops/security/ /app/aiops/security/
+COPY apps/__init__.py /app/apps/__init__.py
+COPY apps/aiops_dsh_runtime/ /app/apps/aiops_dsh_runtime/
+COPY deploy/entrypoint-dsh.sh /app/deploy/entrypoint-dsh.sh
+RUN chmod 0555 /app/deploy/entrypoint-dsh.sh
+WORKDIR /app
+USER 10001:10001
+EXPOSE 8086
+ENTRYPOINT ["/app/deploy/entrypoint-dsh.sh"]

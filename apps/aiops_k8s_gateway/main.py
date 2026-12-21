@@ -1,68 +1,506 @@
-"""Smokeable entry point for the AIOps K8s Gateway process."""
+"""AIOps Gateway V1 process entry point."""
 
 from __future__ import annotations
 
 import argparse
-import asyncio
-import hmac
+from functools import partial, lru_cache
 import json
+import math
 import os
+import secrets
+import threading
+import time
 import uuid
-from dataclasses import asdict
 from http import HTTPStatus
 from typing import Any
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import urlparse
 
-from aiops.domain.identity import (
-    Actor,
-    IdentityConfig,
-    IdentityError,
-    IdentityProvider,
-    PERMISSION_APPROVE_ACTION,
-    PERMISSION_K8S_READ,
-    PERMISSION_QUERY_AUDIT,
-    PERMISSION_SYNC_LDAP,
-    PERMISSION_VIEW_INCIDENT,
-    ROLE_ONCALL_APPROVER,
-    Scope,
-    SessionTokenStore,
-    resource_scope,
-    role_permission_matrix,
-)
+from aiops.domain.identity import Actor, IdentityConfig, IdentityProvider, SQLiteIdentityStore
+from aiops.contracts.alert_sources import AlertSourceError
 from apps.service_http import JsonHandler, connectivity_payload, serve
-from toolsets import audit_log, incident_store
 
-from . import APP_NAME
-from . import approval_service
-from . import notification_center
-from .alertmanager_webhook import handle_http_request
-from .command_service import build_read_envelope, dispatch_read_envelope
-from .connector_router import ConnectorRoute
-from .diagnosis_writeback import apply_diagnosis_writeback, authorize_writeback_request, read_incident_view
-from .case_profile_service import apply_case_profile, read_case_profile
+from . import connector_command_governed_schema  # noqa: F401 - Command migration registration
+from . import APP_NAME, dsh_plugin_registry_http, mcp_registry_http, skill_registry_http
+from . import (
+    change_center_http,
+    change_request_http,
+    chat_http,
+    connector_command_http,
+    connector_enrollment_http,
+    incident_http,
+    incident_report_http,
+    investigation_event_http,
+    kubernetes_change_execution_http,
+    kubernetes_phase_approval_http,
+    model_provider_http,
+    notification_admin_http,
+    notification_handoff_http,
+    notification_requests,
+    platform_status_http,
+    resource_catalog_http,
+    secure_input_http,
+)
+from .alertmanager_webhook import handle_http_request as handle_alertmanager_request
+from .alert_source_credentials import AlertSourceCredentials
+from .alert_source_http import AlertSourceHTTPAdapter
+from .alert_sources import AlertSources
+from .change_plan_phases import ChangePlanPhases, reconcile_change_notifications
+from .change_center import ChangeCenter
+from .change_requests import ChangeRequests
+from .change_planning_access import ChangePlanningAccess
+from .dsh_change_planning import DshChangePlanning, start_change_planning
+from .chat_sessions import ChatSessions
+from .chat_attachments import ChatAttachments, attachment_scanning
+from .chat_handoffs import ChatHandoffs
+from .kubernetes_change_authorities import KubernetesChangeAuthorities
+from .kubernetes_change_validation import KubernetesChangeValidation
+from .kubernetes_phase_approvals import KubernetesPhaseApprovals
+from .kubernetes_change_executions import KubernetesChangeExecutions
+from .kubernetes_reconciliation import KubernetesReconciliations
+from .connector_commands import ConnectorCommands
+from .connector_enrollments import ConnectorEnrollments
+from .connector_identity import ConnectorIdentity
+from .gateway_audit import GatewayAudit
+from .observability_runtime import GatewayObservabilityRuntime
+from .gateway_db import GatewayDatabase
+from .gateway_sessions import GatewaySessions
+from .identity_administration import IdentityAdministration
+from .identity_http import IdentityHTTPAdapter
+from .incident_runtime import incident_service, start_incident_reconciler, user_incident_resolution
+from .incident_reports import IncidentReports
+from .investigation_events import InvestigationEvents
+from .mcp_registry import MCPRegistry
+from .observability_reads import ObservabilityReads
+from .observability import metrics_body as gateway_metrics_body
+from .platform_status import PlatformSetupDecisions, PlatformStatus
+from .platform_status_observability import read_status as read_observability_status
+from .resource_catalog import ResourceCatalog
+from .resource_targets import ResourceTargets
+from .resource_types import ResourceTypes
+from .resource_types_http import ResourceTypesHTTPAdapter
+from .resource_authorization import ResourceAuthorization
+from .secure_inputs import SecureInputs
+from .dsh_plugin_registry import DSHPluginRegistry
+from .dsh_chat import DshChat
+from .dsh_chat_http import DshChatHTTPAdapter
+from .dsh_profile import DshProfileAdmission
+from .dsh_runtime_client import DshRuntimeClient, DshRuntimeError
+from .dsh_web_assembly import DshWebConfig, assemble_dsh_web
+from .resource_reads import ResourceReads
+from .dsh_investigations import DshInvestigations
+from .investigation_evidence import InvestigationEvidenceSink
+from .investigation_automation_evidence import InvestigationAutomationEvidence
+from .dsh_investigation_http import DshInvestigationHTTPAdapter
+from .investigation_facts import InvestigationFacts
+from .investigation_facts_http import InvestigationFactsHTTPAdapter
+from .dsh_investigation_runtime import start_dsh_investigations
+from .skill_registry import SkillRegistry
+from .tool_access import ToolAccess, ToolLimits
+from . import tool_fact_retention_runtime
+from .tool_registry import ToolRegistry
+from .tool_registry_http import ToolRegistryHTTPAdapter
+from .tool_builtin_adapters import BUILTIN_ADAPTERS
+from .governed_action_adapters import GOVERNED_ACTION_ADAPTERS
+from .remediation_policies import RemediationPolicies
+from .governed_actions import GovernedActions
+from .governed_action_http import GovernedActionHTTPAdapter
+from .remediation_policy_http import RemediationPolicyHTTPAdapter
+from .tool_callback_http import enabled as tool_proxy_enabled, start_tool_callback
 
+_DATABASE = GatewayDatabase(GatewayDatabase().db_path)
+_CONNECTOR_ENROLLMENTS = ConnectorEnrollments(_DATABASE)
+_CONNECTOR_COMMANDS = ConnectorCommands(
+    _DATABASE,
+    available_connector_in=_CONNECTOR_ENROLLMENTS.require_available_connector_in,
+    lease_identity_matches_in=_CONNECTOR_ENROLLMENTS.lease_identity_matches_in,
+)
+_DSH_PROCESS_EPOCH = uuid.uuid4().hex
 
-_ROUTES: dict[str, ConnectorRoute] = {}
-_SESSIONS = SessionTokenStore()
-_MISSING_SCOPE_VALUE = "__missing_scope__"
-_GATEWAY_SERVICE_TOKEN_ENV = "AIOPS_GATEWAY_SERVICE_TOKEN"
-_HERMES_SERVICE_ACTOR = Actor(
-    actor_id="aiops-hermes",
-    username="aiops-hermes",
-    display_name="AIOps Hermes",
-    roles=(ROLE_ONCALL_APPROVER,),
-    scope=Scope(services=("*",), teams=("*",), namespaces=("*",)),
-    auth_source="service_token",
+_REMEDIATION_POLICIES = RemediationPolicies(
+    _DATABASE,
+    matching_namespace_ids_in=KubernetesChangeAuthorities(
+        _DATABASE, user_active_in=IdentityAdministration.user_active_in,
+        enrollments=_CONNECTOR_ENROLLMENTS, catalog=ResourceCatalog(_DATABASE),
+    ).matching_namespace_ids_in,
+    cluster_environment_in=_CONNECTOR_ENROLLMENTS.cluster_environment_in,
+    tool_get_in=ToolRegistry.get_in, type_get_in=ResourceTypes.get_in,
+    evidence_readers=BUILTIN_ADAPTERS,
+    audit=GatewayAudit(_DATABASE), clock=time.time,
+    id_factory=lambda prefix: f"{prefix}-{uuid.uuid4().hex}",
 )
 
 
-def _identity_provider() -> IdentityProvider:
-    return IdentityProvider(IdentityConfig.load())
+def _login_identity(username: str, password: str) -> Actor:
+    provider = IdentityProvider(IdentityConfig.load())
+    try:
+        return provider.login(username, password)
+    finally:
+        provider.store.close()
+
+
+def _active_actor(username: str) -> Actor | None:
+    store = SQLiteIdentityStore(IdentityConfig.load().store_path)
+    try:
+        return store.get_actor(username)
+    finally:
+        store.close()
+
+
+def _gateway_sessions() -> GatewaySessions:
+    return GatewaySessions(
+        _DATABASE,
+        clock=time.time,
+        token_factory=lambda: secrets.token_urlsafe(32),
+        active_actor_lookup=_active_actor,
+    )
+
+
+def _gateway_audit() -> GatewayAudit:
+    return GatewayAudit(_DATABASE, clock=time.time)
+
+
+def _identity_administration() -> IdentityAdministration:
+    return IdentityAdministration(
+        _DATABASE,
+        audit_insert=_gateway_audit().insert_in,
+        revoke_actor_in=GatewaySessions.revoke_actor_in,
+        clock=time.time,
+        id_factory=lambda prefix: f"{prefix}-{uuid.uuid4().hex}",
+    )
+
+
+def _identity_http() -> IdentityHTTPAdapter:
+    return IdentityHTTPAdapter(
+        _gateway_sessions(),
+        _identity_administration(),
+        _gateway_audit(),
+        _login_identity,
+        _request_id,
+        _error_payload,
+    )
+
+
+def _incident_service():
+    return incident_service(_DATABASE)
+
+
+@lru_cache(maxsize=1)
+def _alert_source_http() -> AlertSourceHTTPAdapter:
+    audit = _gateway_audit()
+    sources = AlertSources(
+        _DATABASE,
+        credentials=AlertSourceCredentials.from_file(os.getenv("AIOPS_ALERT_SOURCE_CREDENTIALS_FILE")),
+        catalog=ResourceCatalog(_DATABASE), connector_identity=ConnectorIdentity(_DATABASE),
+        clock=time.time, id_factory=lambda prefix: f"{prefix}-{uuid.uuid4().hex}", audit=audit,
+    )
+    return AlertSourceHTTPAdapter(
+        sources, incident_service(_DATABASE, alert_sources=sources), _identity_http(), audit,
+    )
+
+
+def _change_requests(validation=None, *, planning_access=None, phase_approvals=None):
+    access = planning_access or ChangePlanningAccess(
+        _incident_service(), _kubernetes_change_authorities(), _secure_inputs(), clock=time.time,
+    )
+    approvals = phase_approvals or _kubernetes_phase_approvals()
+    return ChangeRequests(
+        _DATABASE, validation=validation or _kubernetes_change_validation(),
+        planning_actions_in=partial(access.allowed_actions_in, expired_retry_eligible=approvals.expired_retry_eligible_in),
+    )
+
+
+def _dsh_change_planning(*, changes=None, access=None, approvals=None):
+    access = access or ChangePlanningAccess(
+        _incident_service(), _kubernetes_change_authorities(), _secure_inputs(), clock=time.time,
+    )
+    approvals = approvals or _kubernetes_phase_approvals()
+    runtime = None
+    try:
+        runtime = DshRuntimeClient.from_config(
+            base_url=os.getenv("AIOPS_DSH_RUNTIME_URL", ""), key_id=os.getenv("AIOPS_DSH_KEY_ID", ""),
+            private_key_path=os.getenv("AIOPS_DSH_SIGNING_KEY_PATH", ""), ca_file=os.getenv("AIOPS_DSH_CA_PATH") or None,
+        )
+    except DshRuntimeError:
+        pass
+    return DshChangePlanning(
+        _DATABASE, changes or _change_requests(planning_access=access, phase_approvals=approvals), access, runtime,
+        DshProfileAdmission(os.getenv("AIOPS_DSH_PROFILE_MANIFEST_PATH", ""), DSHPluginRegistry(_DATABASE)),
+        model_status=model_provider_http.read_status, process_epoch=_DSH_PROCESS_EPOCH,
+        expired_retry_eligible=approvals.expired_retry_eligible_in,
+    )
+
+
+def _secure_inputs() -> SecureInputs:
+    return SecureInputs(
+        _DATABASE,
+        key_path=os.getenv("AIOPS_CHANGE_ENCRYPTION_KEY_PATH", "/var/run/secrets/aiops-change/key"),
+    )
+
+
+def _kubernetes_change_validation() -> KubernetesChangeValidation:
+    return KubernetesChangeValidation(
+        commands=_CONNECTOR_COMMANDS, enrollments=_CONNECTOR_ENROLLMENTS,
+        secure_inputs=_secure_inputs(),
+        availability_recorder=ChangePlanPhases().record_secure_input_unavailable_in,
+    )
+
+
+def _kubernetes_phase_approvals(
+    *,
+    authorities: KubernetesChangeAuthorities | None = None,
+    validation: KubernetesChangeValidation | None = None,
+    catalog: ResourceCatalog | None = None,
+) -> KubernetesPhaseApprovals:
+    validation = validation or _kubernetes_change_validation()
+    catalog = catalog or ResourceCatalog(_DATABASE)
+    return KubernetesPhaseApprovals(
+        _DATABASE,
+        enrollments=_CONNECTOR_ENROLLMENTS,
+        authorities=authorities or _kubernetes_change_authorities(catalog=catalog),
+        phases=ChangePlanPhases(),
+        validation=validation,
+    )
+
+
+def _kubernetes_change_authorities(
+    *, catalog: ResourceCatalog | None = None,
+) -> KubernetesChangeAuthorities:
+    return KubernetesChangeAuthorities(
+        _DATABASE, user_active_in=IdentityAdministration.user_active_in,
+        enrollments=_CONNECTOR_ENROLLMENTS,
+        catalog=catalog or ResourceCatalog(_DATABASE),
+    )
+
+
+def _kubernetes_change_executions(
+    approvals: KubernetesPhaseApprovals | None = None,
+    reconciliations: KubernetesReconciliations | None = None,
+) -> KubernetesChangeExecutions:
+    resolved_approvals = approvals or _kubernetes_phase_approvals()
+    return KubernetesChangeExecutions(
+        _DATABASE,
+        approvals=resolved_approvals,
+        enrollments=_CONNECTOR_ENROLLMENTS,
+        commands=_CONNECTOR_COMMANDS,
+        secure_inputs=_secure_inputs(),
+        reconciliations=reconciliations,
+    )
+
+
+def _kubernetes_reconciliations(
+    approvals: KubernetesPhaseApprovals,
+) -> KubernetesReconciliations:
+    return KubernetesReconciliations(
+        _DATABASE, approvals=approvals, commands=_CONNECTOR_COMMANDS,
+        secure_inputs=_secure_inputs(),
+    )
+
+
+def _chat_attachments() -> ChatAttachments:
+    enabled, scanner = attachment_scanning(os.environ)
+    return ChatAttachments(_DATABASE, scanning_enabled=enabled, scanner=scanner)
+
+
+def _chat_http() -> chat_http.ChatHTTPAdapter:
+    attachments = _chat_attachments()
+    identity = _identity_http()
+    sessions = _gateway_sessions()
+    return chat_http.ChatHTTPAdapter(
+        chats=ChatSessions(_DATABASE), attachments=attachments,
+        handoffs=ChatHandoffs(_DATABASE, native_chat=_dsh_chat(), attachments=attachments),
+        actor_view=sessions.actor_view, catalog=ResourceCatalog(_DATABASE), incidents=_incident_service(),
+        connector_status=_CONNECTOR_ENROLLMENTS.public_status, request_session=identity.request_session, csrf_valid=identity.csrf_valid, request_id_for=_request_id, error_payload=_error_payload,
+    )
+
+
+def _dsh_chat_http() -> DshChatHTTPAdapter:
+    identity = _identity_http()
+    return DshChatHTTPAdapter(
+        _dsh_chat(), identity.request_session, identity.csrf_valid, _request_id, _error_payload,
+    )
+
+
+@lru_cache(maxsize=1)
+def _observability_runtime():
+    return GatewayObservabilityRuntime.from_environ(_DATABASE, os.environ)
+
+
+@lru_cache(maxsize=1)
+def _dsh_tool_access():
+    registry = DSHPluginRegistry(_DATABASE)
+    runtime_health = lambda **budget: DshRuntimeClient.from_config(
+        base_url=os.getenv("AIOPS_DSH_RUNTIME_URL", ""), key_id=os.getenv("AIOPS_DSH_KEY_ID", ""),
+        private_key_path=os.getenv("AIOPS_DSH_SIGNING_KEY_PATH", ""), ca_file=os.getenv("AIOPS_DSH_CA_PATH") or None,
+        timeout=2, **budget,
+    ).health(require_ready=False, **budget)
+    catalog = ResourceCatalog(_DATABASE)
+    authorization = ResourceAuthorization(_DATABASE, catalog, _CONNECTOR_ENROLLMENTS)
+    evidence_sink = InvestigationEvidenceSink(DshInvestigations.evidence_context_in)
+    reads = ResourceReads(_DATABASE, authorization, _CONNECTOR_COMMANDS, acquisition_sink=evidence_sink)
+    mcp = _observability_runtime().registry
+    observations = ObservabilityReads(mcp, audit=GatewayAudit(_DATABASE), clock=time.time,
+        monotonic=time.monotonic, fact_id=lambda: uuid.uuid4().hex)
+    return ToolAccess(_DATABASE, reads,
+        registry, DshProfileAdmission(os.getenv("AIOPS_DSH_PROFILE_MANIFEST_PATH", ""), registry).read_manifest,
+        runtime_health,
+        {"chat": partial(DshChat.check_tool_context_in, chats=ChatSessions(_DATABASE)),
+         "investigation": DshInvestigations.check_tool_context_in}, authorization=authorization, chats=ChatSessions(_DATABASE), mcp=mcp, skills=SkillRegistry(_DATABASE), clock=time.time,
+        observability_reads=observations, acquisition_sink=evidence_sink,
+        monotonic=time.monotonic,
+        handle_factory=lambda: secrets.token_urlsafe(32), id_factory=lambda: uuid.uuid4().hex, limits=ToolLimits())
+
+
+def _dsh_chat() -> DshChat:
+    catalog = ResourceCatalog(_DATABASE)
+    authorization = ResourceAuthorization(_DATABASE, catalog, _CONNECTOR_ENROLLMENTS)
+    reads = ResourceReads(_DATABASE, authorization, _CONNECTOR_COMMANDS,
+        acquisition_sink=InvestigationEvidenceSink(DshInvestigations.evidence_context_in))
+    runtime = None
+    try:
+        runtime = DshRuntimeClient.from_config(
+            base_url=os.getenv("AIOPS_DSH_RUNTIME_URL", ""), key_id=os.getenv("AIOPS_DSH_KEY_ID", ""),
+            private_key_path=os.getenv("AIOPS_DSH_SIGNING_KEY_PATH", ""), ca_file=os.getenv("AIOPS_DSH_CA_PATH") or None,
+        )
+    except DshRuntimeError:
+        pass
+    return DshChat(_DATABASE, ChatSessions(_DATABASE), reads,
+                runtime, DshProfileAdmission(os.getenv("AIOPS_DSH_PROFILE_MANIFEST_PATH", ""), DSHPluginRegistry(_DATABASE)), authorization=authorization,
+                process_epoch=_DSH_PROCESS_EPOCH, model_status=model_provider_http.read_status,
+                attachments=_chat_attachments(),
+                tool_access=_dsh_tool_access() if tool_proxy_enabled(os.environ) else None)
+
+
+def _dsh_investigations(*, automatic_investigation_enabled=False) -> DshInvestigations:
+    runtime = None
+    try:
+        runtime = DshRuntimeClient.from_config(
+            base_url=os.getenv("AIOPS_DSH_RUNTIME_URL", ""), key_id=os.getenv("AIOPS_DSH_KEY_ID", ""),
+            private_key_path=os.getenv("AIOPS_DSH_SIGNING_KEY_PATH", ""), ca_file=os.getenv("AIOPS_DSH_CA_PATH") or None,
+        )
+    except DshRuntimeError:
+        pass
+    catalog = ResourceCatalog(_DATABASE)
+    authorization = ResourceAuthorization(_DATABASE, catalog, _CONNECTOR_ENROLLMENTS)
+    reads = ResourceReads(_DATABASE, authorization, _CONNECTOR_COMMANDS,
+        acquisition_sink=InvestigationEvidenceSink(DshInvestigations.evidence_context_in))
+    return DshInvestigations(
+        _DATABASE, reads,
+        runtime, DshProfileAdmission(os.getenv("AIOPS_DSH_PROFILE_MANIFEST_PATH", ""), DSHPluginRegistry(_DATABASE)), authorization=authorization,
+        process_epoch=_DSH_PROCESS_EPOCH, model_status=model_provider_http.read_status,
+        automatic_investigation_enabled=automatic_investigation_enabled,
+        tool_access=_dsh_tool_access() if tool_proxy_enabled(os.environ) else None,
+    )
+
+
+def _governed_actions() -> GovernedActions:
+    catalog = ResourceCatalog(_DATABASE)
+    authorization = ResourceAuthorization(_DATABASE, catalog, _CONNECTOR_ENROLLMENTS, clock=time.time)
+    reads = ResourceReads(_DATABASE, authorization, _CONNECTOR_COMMANDS,
+        clock=time.time,
+        acquisition_sink=InvestigationEvidenceSink(DshInvestigations.evidence_context_in))
+    investigations = _dsh_investigations()
+    evidence = InvestigationAutomationEvidence(_DATABASE, investigations=investigations,
+        reads=reads, tools=_dsh_tool_access(), authorization=authorization, clock=time.time,
+        id_factory=lambda: f"automation-acquisition-{uuid.uuid4().hex}")
+    return GovernedActions(_DATABASE,
+        authorize_resource_read_in=authorization.authorize_resource_read_in,
+        session_is_current_in=GatewaySessions.is_current_in,
+        user_active_in=IdentityAdministration.user_active_in, clock=time.time,
+        policies=_REMEDIATION_POLICIES, commands=_CONNECTOR_COMMANDS, enrollments=_CONNECTOR_ENROLLMENTS,
+        authorities=_kubernetes_change_authorities(catalog=catalog),
+        candidate_in=investigations.read_candidate_in, evidence_in=evidence.accepted_evidence_in,
+        outcome_reader=reads.read_restart_outcome, id_factory=lambda prefix: f"{prefix}-{uuid.uuid4().hex}")
+
+
+@lru_cache(maxsize=1)
+def _dsh_web_entry():
+    return assemble_dsh_web(
+        DshWebConfig.from_environ(os.environ), database=_DATABASE,
+        identity=_identity_http(), sessions=_gateway_sessions(),
+        chat_factory=_dsh_chat, request_id_for=_request_id,
+    )
+
+
+def _request_http_adapters() -> tuple[Any, ...]:
+    identity = _identity_http()
+    sessions = _gateway_sessions()
+    audit = _gateway_audit()
+    registry = ToolRegistry(_DATABASE, adapters={**BUILTIN_ADAPTERS, **GOVERNED_ACTION_ADAPTERS}, mcp=MCPRegistry(_DATABASE))
+    catalog = ResourceCatalog(_DATABASE)
+    incidents = _incident_service()
+    validation = _kubernetes_change_validation()
+    authorities = _kubernetes_change_authorities(catalog=catalog)
+    approvals = _kubernetes_phase_approvals(
+        authorities=authorities, validation=validation, catalog=catalog,
+    )
+    planning_access = ChangePlanningAccess(incidents, authorities, _secure_inputs(), clock=time.time)
+    changes = _change_requests(validation, planning_access=planning_access, phase_approvals=approvals)
+    planning = _dsh_change_planning(changes=changes, access=planning_access, approvals=approvals)
+    reconciliations = _kubernetes_reconciliations(approvals)
+    executions = _kubernetes_change_executions(approvals, reconciliations)
+    platform_status = PlatformStatus(
+        PlatformSetupDecisions(_DATABASE),
+        model_status=model_provider_http.read_status,
+        notification_status=notification_admin_http.read_status,
+        connector_status=_CONNECTOR_ENROLLMENTS.admin_state,
+        observability_status=read_observability_status,
+    )
+    actions = _governed_actions()
+    return (
+        RemediationPolicyHTTPAdapter(_REMEDIATION_POLICIES, audit, identity.request_session,
+            identity.csrf_valid, sessions.is_fresh, _request_id, _error_payload,
+            identity.require_admin_session, registry.get),
+        GovernedActionHTTPAdapter(actions, identity.request_session, _request_id, _error_payload,
+            identity.csrf_valid, sessions.is_fresh, audit),
+        identity,
+        connector_enrollment_http.ConnectorEnrollmentHTTPAdapter(
+            _DATABASE,
+            _CONNECTOR_ENROLLMENTS,
+            _CONNECTOR_COMMANDS,
+            identity.authorize_admin,
+            identity.require_fresh_auth,
+            identity.request_session,
+            audit.denial,
+            audit.record,
+            _request_id,
+            _extract_bearer_token,
+            _error_payload,
+        ),
+        _chat_http(),
+        _dsh_chat_http(),
+        ToolRegistryHTTPAdapter(registry,
+                                audit, identity.require_admin_session, _request_id, _error_payload),
+        DshInvestigationHTTPAdapter(_dsh_investigations(), identity.request_session, identity.csrf_valid, _request_id, _error_payload),
+        InvestigationFactsHTTPAdapter(InvestigationFacts(_DATABASE, authorization=ResourceAuthorization(
+            _DATABASE, catalog, _CONNECTOR_ENROLLMENTS), clock=time.time),
+            identity.request_session, _request_id, _error_payload),
+        skill_registry_http.SkillRegistryHTTPAdapter(SkillRegistry(_DATABASE), MCPRegistry(_DATABASE), identity.authorize_admin, identity.require_fresh_auth, _request_id, _error_payload, audit.record_failure),
+        dsh_plugin_registry_http.DSHPluginRegistryHTTPAdapter(DSHPluginRegistry(_DATABASE), identity.authorize_admin, identity.require_fresh_auth, _request_id, _error_payload),
+        mcp_registry_http.MCPRegistryHTTPAdapter(_observability_runtime().registry, identity.authorize_admin, identity.require_fresh_auth, _request_id, _error_payload, audit.record_failure),
+        model_provider_http.ModelProviderHTTPAdapter(audit.record, identity.authorize_admin, identity.require_fresh_auth, identity.request_session, _request_id, _error_payload),
+        notification_admin_http.NotificationAdminHTTPAdapter(audit.unresolved_request, audit.record, identity.authorize_admin, identity.require_fresh_auth, identity.request_session, _request_id, _error_payload, PlatformSetupDecisions(_DATABASE)),
+        platform_status_http.PlatformStatusHTTPAdapter(platform_status, identity.authorize_admin, identity.require_fresh_auth, identity.request_session, _request_id, _error_payload),
+        secure_input_http.SecureInputHTTPAdapter(sessions.actor_view, _secure_inputs(), identity.request_session, identity.csrf_valid, _request_id, _error_payload),
+        resource_catalog_http.ResourceCatalogHTTPAdapter(sessions.actor_view, audit.record, catalog, ConnectorIdentity(_DATABASE), identity.request_session, incidents.team_ids_for_actor, _CONNECTOR_ENROLLMENTS.public_status, identity.authorize_admin, identity.require_fresh_auth, _request_id, _extract_bearer_token, _error_payload),
+        ResourceTypesHTTPAdapter(
+            ResourceTypes(_DATABASE), ResourceTargets(_DATABASE, catalog), catalog, sessions, audit,
+            identity.request_session, identity.authorize_admin, identity.require_fresh_auth, _request_id, _error_payload,
+        ),
+        kubernetes_phase_approval_http.KubernetesPhaseApprovalHTTPAdapter(sessions.is_fresh, audit.record, changes, authorities, approvals, identity.authorize_admin, identity.require_fresh_auth, identity.request_session, identity.csrf_valid, _request_id, _error_payload),
+        kubernetes_change_execution_http.KubernetesChangeExecutionHTTPAdapter(sessions.is_fresh, changes, approvals, executions, reconciliations, identity.request_session, identity.csrf_valid, _request_id, _error_payload),
+        change_request_http.ChangeRequestHTTPAdapter(sessions.actor_view, incidents, changes, planning, approvals, identity.request_session, identity.csrf_valid, _request_id, _error_payload),
+        change_center_http.ChangeCenterHTTPAdapter(sessions.actor_view, incidents, ChangeCenter(changes), approvals, identity.request_session, _request_id, _error_payload),
+        incident_http.IncidentHTTPAdapter(sessions.actor_view, incidents, changes, approvals,
+            identity.request_session, _request_id, _error_payload,
+            user_incident_resolution(_DATABASE, authorities=authorities, executions=executions,
+                governed_actions=actions, audit=audit, clock=time.time,
+                id_factory=lambda prefix: f"{prefix}-{uuid.uuid4().hex}"), identity.csrf_valid, audit),
+        incident_report_http.IncidentReportHTTPAdapter(sessions.actor_view, IncidentReports(_DATABASE), incidents, identity.request_session, identity.csrf_valid, _request_id, _error_payload),
+    )
 
 
 def _request_id(handler: JsonHandler) -> str:
-    value = handler.headers.get("X-Request-ID") or handler.headers.get("X-Correlation-ID")
-    return value.strip() if value and value.strip() else f"req-{uuid.uuid4().hex}"
+    return handler.request_id()
 
 
 def _error_payload(code: str, message: str, request_id: str) -> dict[str, Any]:
@@ -78,964 +516,181 @@ def _extract_bearer_token(header: str | None) -> str | None:
     if not header:
         return None
     scheme, _, token = header.partition(" ")
-    if scheme.lower() != "bearer" or not token.strip():
-        return None
-    return token.strip()
-
-
-def _resource_scope_from_payload(payload: dict[str, Any]) -> Scope:
-    return resource_scope(
-        service=str(payload.get("service") or "").strip() or None,
-        team=str(payload.get("team") or "").strip() or None,
-        namespace=str(payload.get("namespace") or "").strip() or None,
-    )
-
-
-def _approval_resource_scope(approval: dict[str, Any]) -> Scope:
-    raw = approval.get("resource_scope") if isinstance(approval.get("resource_scope"), dict) else {}
-    return resource_scope(
-        service=str(raw.get("service_id") or raw.get("service") or "").strip() or None,
-        team=str(raw.get("team_id") or raw.get("team") or "").strip() or None,
-        namespace=str(raw.get("namespace") or "").strip() or None,
-    )
-
-
-def _required_scope_value(value: Any) -> str:
-    text = str(value or "").strip()
-    return text or _MISSING_SCOPE_VALUE
-
-
-def _incident_resource_scope(incident: dict[str, Any]) -> Scope:
-    return resource_scope(
-        service=_required_scope_value(incident.get("service")),
-        team=_required_scope_value(incident.get("team")),
-        namespace=_required_scope_value(incident.get("namespace")),
-    )
-
-
-def _authorize(handler: JsonHandler, permission: str, scope: Scope, request_id: str) -> Actor | None:
-    token = _extract_bearer_token(handler.headers.get("Authorization"))
-    service_actor = _service_actor_for_token(token, permission, scope)
-    if service_actor is not None:
-        return service_actor
-    session = _SESSIONS.get(token or "")
-    if session is None:
-        _record_gateway_authz_audit(
-            actor=None,
-            request_id=request_id,
-            permission=permission,
-            resource_scope=scope,
-            decision="deny",
-            result="unauthorized",
-        )
-        handler.write_json(HTTPStatus.UNAUTHORIZED, _error_payload("unauthorized", "missing or invalid bearer token", request_id))
-        return None
-    actor = session.actor
-    if not actor.can(permission, scope):
-        _record_gateway_authz_audit(
-            actor=actor,
-            request_id=request_id,
-            permission=permission,
-            resource_scope=scope,
-            decision="deny",
-            result="forbidden",
-        )
-        handler.write_json(HTTPStatus.FORBIDDEN, _error_payload("forbidden", f"permission denied: {permission}", request_id))
-        return None
-    return actor
-
-
-def _service_actor_for_token(token: str | None, permission: str, scope: Scope) -> Actor | None:
-    if permission != PERMISSION_K8S_READ or not token:
-        return None
-    configured = os.getenv(_GATEWAY_SERVICE_TOKEN_ENV, "").strip()
-    if not configured or not hmac.compare_digest(token, configured):
-        return None
-    if not _HERMES_SERVICE_ACTOR.can(permission, scope):
-        return None
-    return _HERMES_SERVICE_ACTOR
-
-
-def _audit_role(actor: Actor) -> str:
-    return ",".join(actor.roles)
-
-
-def _record_gateway_audit(
-    actor: Actor,
-    *,
-    request_id: str,
-    action: str,
-    result: str,
-    cluster: str | None = None,
-    namespace: str | None = None,
-    incident_id: str | None = None,
-    permission: str | None = None,
-    decision: str | None = None,
-    resource_scope: Scope | None = None,
-    approval_id: str | None = None,
-    action_proposal_id: str | None = None,
-) -> None:
-    asyncio.run(
-        audit_log.record_audit(
-            who=actor.username,
-            what=action,
-            cluster=cluster,
-            namespace=namespace,
-            trigger="gateway",
-            tool_level="control-plane",
-            tool_name="gateway",
-            result=result,
-            incident_id=incident_id,
-            actor=actor.actor_id,
-            role=_audit_role(actor),
-            scope=actor.scope.to_dict(),
-            request_id=request_id,
-            permission=permission,
-            decision=decision,
-            resource_scope=resource_scope.to_dict() if resource_scope else None,
-            approval_id=approval_id,
-            action_proposal_id=action_proposal_id,
-        )
-    )
-
-
-def _record_gateway_authz_audit(
-    *,
-    actor: Actor | None,
-    request_id: str,
-    permission: str,
-    resource_scope: Scope,
-    decision: str,
-    result: str,
-) -> None:
-    asyncio.run(
-        audit_log.record_audit(
-            who=actor.username if actor else "anonymous",
-            what="gateway_authorize",
-            trigger="gateway",
-            tool_level="control-plane",
-            tool_name="gateway",
-            result=result,
-            actor=actor.actor_id if actor else None,
-            role=_audit_role(actor) if actor else None,
-            scope=actor.scope.to_dict() if actor else None,
-            request_id=request_id,
-            permission=permission,
-            decision=decision,
-            resource_scope=resource_scope.to_dict(),
-        )
-    )
+    return token.strip() if scheme.lower() == "bearer" and token.strip() else None
 
 
 class GatewayHandler(JsonHandler):
-    """Minimal Gateway HTTP surface used by image and compose smoke tests."""
+    """Gateway operational and V1 HTTP surface."""
+
+    service_name = APP_NAME
+
+    def _dispatch(self, route_path: str) -> bool:
+        if _dsh_web_entry().dispatch(self, route_path):
+            return True
+        if route_path.startswith(("/api/v1/alert-sources/", "/webhooks/alertmanager/")):
+            try:
+                adapter = _alert_source_http()
+            except AlertSourceError:
+                self.write_json(HTTPStatus.SERVICE_UNAVAILABLE, _error_payload(
+                    "credential_unavailable", "Alert source configuration unavailable", _request_id(self),
+                ))
+                return True
+            return adapter.dispatch(self, route_path)
+        for adapter in _request_http_adapters():
+            if isinstance(adapter, mcp_registry_http.MCPRegistryHTTPAdapter):
+                runtime = _observability_runtime()
+                probes = {p.integration_id: partial(runtime.probe_health, p.integration_id)
+                          for p, _client in getattr(runtime, 'routes', ())}
+                handled = adapter.dispatch(self, route_path, verification_probes=probes)
+            else:
+                handled = adapter.dispatch(self, route_path)
+            if handled:
+                return True
+        return False
 
     def do_GET(self) -> None:  # noqa: N802
+        route_path = urlparse(self.path).path
         if self.is_metrics_request():
-            self.write_metrics(APP_NAME)
+            self.write_metrics_body(gateway_metrics_body(_DATABASE, handler_type=type(self)))
             return
-        parsed = urlparse(self.path)
-        route_path = parsed.path
-        query = parse_qs(parsed.query)
-        incident_id = _parse_incident_view_route(route_path)
-
-        if incident_id is not None:
-            denied = authorize_writeback_request(
-                method="GET",
-                path=self.path,
-                body=b"",
-                headers=dict(self.headers),
-            )
-            if denied is not None:
-                status, payload = denied
-                self.write_json(status, {"service": APP_NAME, **payload})
-                return
-            status, payload = asyncio.run(read_incident_view(incident_id))
-            self.write_json(status, payload)
+        if self._dispatch(route_path):
             return
-
+        identity = _identity_http()
+        if investigation_event_http.dispatch_get(self, route_path, _gateway_sessions().actor_view, _incident_service(), InvestigationEvents(_DATABASE), identity.request_session, _request_id, _error_payload):
+            return
         if route_path == "/healthz":
-            self.write_json(
-                HTTPStatus.OK,
-                {
-                    "service": APP_NAME,
-                    "status": "ok",
-                    "connector_url": os.getenv("AIOPS_CONNECTOR_URL", ""),
-                },
-            )
+            self.write_json(HTTPStatus.OK, {"service": APP_NAME, "status": "ok"})
             return
-
         if route_path == "/readyz":
             self.write_json(
                 HTTPStatus.OK,
                 {
                     "service": APP_NAME,
                     "status": "ok",
-                    "registered_connectors": len(_ROUTES),
+                    "registered_connectors": _CONNECTOR_ENROLLMENTS.online_verified_count(),
                 },
             )
             return
-
         if route_path == "/connectivity/connector":
             connector_url = os.getenv("AIOPS_CONNECTOR_URL", "")
             if not connector_url:
-                self.write_json(
-                    HTTPStatus.SERVICE_UNAVAILABLE,
-                    {
-                        "service": APP_NAME,
-                        "status": "unavailable",
-                        "peer": "connector",
-                        "error": "AIOPS_CONNECTOR_URL is not set",
-                    },
-                )
-                return
-            status, payload = connectivity_payload(
-                service=APP_NAME,
-                peer_name="connector",
-                peer_url=connector_url,
-            )
-            self.write_json(status, payload)
+                self.write_json(HTTPStatus.SERVICE_UNAVAILABLE, {"service": APP_NAME, "status": "unavailable", "peer": "connector", "error": "AIOPS_CONNECTOR_URL is not set"})
+            else:
+                self.write_json(*connectivity_payload(service=APP_NAME, peer_name="connector", peer_url=connector_url))
             return
-
-        if route_path == "/connectors":
-            self.write_json(
-                HTTPStatus.OK,
-                {
-                    "service": APP_NAME,
-                    "status": "ok",
-                    "connectors": [asdict(route) for route in _ROUTES.values()],
-                },
-            )
-            return
-
-        if route_path == "/auth/me":
-            request_id = _request_id(self)
-            token = _extract_bearer_token(self.headers.get("Authorization"))
-            session = _SESSIONS.get(token or "")
-            if session is None:
-                self.write_json(HTTPStatus.UNAUTHORIZED, _error_payload("unauthorized", "missing or invalid bearer token", request_id))
-                return
-            self.write_json(
-                HTTPStatus.OK,
-                {
-                    "service": APP_NAME,
-                    "status": "ok",
-                    "request_id": request_id,
-                    "actor": session.actor.to_dict(),
-                    "role_permission_matrix": role_permission_matrix(),
-                },
-            )
-            return
-
-        if route_path in {"/notifications/types", "/api/notifications/types"}:
-            self.write_json(HTTPStatus.OK, notification_center.template_catalog())
-            return
-
-        if route_path in {"/notifications/deliveries", "/api/notifications/deliveries"}:
-            deliveries = notification_center.list_deliveries(
-                status=_first_query_value(query, "status"),
-                notification_type=_first_query_value(query, "notification_type", "type"),
-                limit=_query_limit(query),
-            )
-            self.write_json(
-                HTTPStatus.OK,
-                {"service": APP_NAME, "status": "ok", "deliveries": deliveries},
-            )
-            return
-
-        if route_path == "/api/approval-requests":
-            request_id = _request_id(self)
-            actor = _authorize(self, PERMISSION_VIEW_INCIDENT, Scope(), request_id)
-            if actor is None:
-                return
-            approvals = approval_service.list_requests(
-                status=_first_query_value(query, "status"),
-                assigned_to=_first_query_value(query, "assigned_to"),
-                team_id=_first_query_value(query, "team_id"),
-                incident_id=_first_query_value(query, "incident_id"),
-                session_id=_first_query_value(query, "session_id"),
-                action_proposal_id=_first_query_value(query, "action_proposal_id"),
-                risk_level=_first_query_value(query, "risk_level"),
-                created_at_from=_query_float(query, "created_at_from"),
-                created_at_to=_query_float(query, "created_at_to"),
-                limit=_query_limit(query),
-                offset=_query_offset(query),
-            )
-            visible = [
-                approval
-                for approval in approvals
-                if actor.can(PERMISSION_VIEW_INCIDENT, _approval_resource_scope(approval))
-            ]
-            _record_approval_audit(
-                actor,
-                request_id=request_id,
-                action="approval_query",
-                result="success",
-                permission=PERMISSION_VIEW_INCIDENT,
-                decision="allow",
-                resource_scope=Scope(),
-            )
-            self.write_json(
-                HTTPStatus.OK,
-                {"service": APP_NAME, "status": "ok", "request_id": request_id, "approval_requests": visible},
-            )
-            return
-
-        if route_path == "/api/case-profile":
-            request_id = _request_id(self)
-            incident_id = _first_query_value(query, "incident_id")
-            if not incident_id:
-                self.write_json(
-                    HTTPStatus.BAD_REQUEST,
-                    _error_payload("invalid_request", "incident_id query parameter is required", request_id),
-                )
-                return
-            actor = _authorize(self, PERMISSION_VIEW_INCIDENT, Scope(), request_id)
-            if actor is None:
-                return
-            status, result = asyncio.run(read_case_profile(incident_id))
-            self.write_json(status, {"service": APP_NAME, "request_id": request_id, **result})
-            return
-
-        detail_id = _approval_detail_id(route_path)
-        if detail_id:
-            request_id = _request_id(self)
-            approval = approval_service.get_request(detail_id)
-            if approval is None:
-                self.write_json(HTTPStatus.NOT_FOUND, _error_payload("not_found", "approval request not found", request_id))
-                return
-            scope = _approval_resource_scope(approval)
-            actor = _authorize(self, PERMISSION_VIEW_INCIDENT, scope, request_id)
-            if actor is None:
-                return
-            _record_approval_audit(
-                actor,
-                request_id=request_id,
-                action="approval_get",
-                result="success",
-                permission=PERMISSION_VIEW_INCIDENT,
-                decision="allow",
-                resource_scope=scope,
-                approval=approval,
-            )
-            self.write_json(
-                HTTPStatus.OK,
-                {"service": APP_NAME, "status": "ok", "request_id": request_id, "approval_request": approval},
-            )
-            return
-
         self.write_not_found()
 
     def do_POST(self) -> None:  # noqa: N802
-        parsed = urlparse(self.path)
-        route_path = parsed.path
-
-        if route_path == "/diagnosis/writeback":
-            length = int(self.headers.get("Content-Length", "0") or "0")
-            body = self.rfile.read(length) if length > 0 else b""
-            denied = authorize_writeback_request(
-                method="POST",
-                path=self.path,
-                body=body,
-                headers=dict(self.headers),
-            )
-            if denied is not None:
-                status, payload = denied
-                self.write_json(status, {"service": APP_NAME, **payload})
-                return
-            try:
-                payload = json.loads(body.decode("utf-8")) if body else {}
-                if not isinstance(payload, dict):
-                    raise ValueError("request body must be a JSON object")
-            except (TypeError, ValueError, json.JSONDecodeError) as exc:
-                self.write_json(
-                    HTTPStatus.BAD_REQUEST,
-                    {"service": APP_NAME, "status": "invalid", "error": str(exc)},
-                )
-                return
-            status, result = asyncio.run(apply_diagnosis_writeback(payload))
-            self.write_json(status, {"service": APP_NAME, **result})
+        route_path = urlparse(self.path).path
+        if self._dispatch(route_path):
             return
-
-        if route_path == "/api/case-profile":
-            request_id = _request_id(self)
-            try:
-                payload = self.read_json_body()
-            except (TypeError, ValueError) as exc:
-                self.write_json(
-                    HTTPStatus.BAD_REQUEST,
-                    _error_payload("invalid_request", str(exc), request_id),
-                )
-                return
-            scope = _resource_scope_from_payload(payload)
-            actor = _authorize(self, PERMISSION_VIEW_INCIDENT, scope, request_id)
-            if actor is None:
-                return
-            status, result = asyncio.run(apply_case_profile(payload))
-            _record_gateway_audit(
-                actor,
-                request_id=request_id,
-                action="case_profile_backfill",
-                result="ok" if result.get("ok") else result.get("status", "failed"),
-                incident_id=str(payload.get("incident_id") or "").strip() or None,
-                permission=PERMISSION_VIEW_INCIDENT,
-                decision="allow",
-                resource_scope=scope,
-            )
-            self.write_json(status, {"service": APP_NAME, "request_id": request_id, **result})
+        identity = _identity_http()
+        actions = _governed_actions()
+        if connector_command_http.dispatch(
+            self, route_path, _CONNECTOR_COMMANDS, ConnectorIdentity(_DATABASE),
+            identity.authorize_admin, _request_id, _extract_bearer_token, _error_payload,
+            _record_connector_command_result,
+            _kubernetes_change_executions(),
+            governed_dispatcher=actions.dispatch_next,
+            governed_start_handler=actions.record_started_in,
+            governed_result_handler=actions.record_result_in,
+        ):
             return
-
-        if route_path == "/auth/login":
-            request_id = _request_id(self)
-            try:
-                payload = self.read_json_body()
-                actor = _identity_provider().login(str(payload.get("username") or ""), str(payload.get("password") or ""))
-                session = _SESSIONS.issue(actor)
-            except IdentityError as exc:
-                status = HTTPStatus.SERVICE_UNAVAILABLE if exc.code == "ldap_unavailable" else HTTPStatus.UNAUTHORIZED
-                self.write_json(status, _error_payload(exc.code, exc.message, request_id))
-                return
-            except (TypeError, ValueError) as exc:
-                self.write_json(HTTPStatus.BAD_REQUEST, _error_payload("invalid_request", str(exc), request_id))
-                return
-
-            _record_gateway_audit(actor, request_id=request_id, action="ldap_login", result="success")
-            self.write_json(
-                HTTPStatus.OK,
-                {
-                    "service": APP_NAME,
-                    "status": "ok",
-                    "request_id": request_id,
-                    "token": session.token,
-                    "expires_at": session.expires_at,
-                    "actor": actor.to_dict(),
-                    "role_permission_matrix": role_permission_matrix(),
-                },
-            )
+        if investigation_event_http.dispatch_post(self, route_path, _gateway_sessions().actor_view, _incident_service(), InvestigationEvents(_DATABASE), identity.request_session, identity.csrf_valid, _request_id, _error_payload):
             return
-
-        if route_path == "/auth/sync":
-            request_id = _request_id(self)
-            actor = _authorize(self, PERMISSION_SYNC_LDAP, Scope(), request_id)
-            if actor is None:
-                return
-            try:
-                users = _identity_provider().sync_users()
-            except IdentityError as exc:
-                self.write_json(HTTPStatus.SERVICE_UNAVAILABLE, _error_payload(exc.code, exc.message, request_id))
-                _record_gateway_audit(actor, request_id=request_id, action="ldap_sync", result=exc.code)
-                return
-            _record_gateway_audit(actor, request_id=request_id, action="ldap_sync", result="success")
-            self.write_json(
-                HTTPStatus.OK,
-                {
-                    "service": APP_NAME,
-                    "status": "ok",
-                    "request_id": request_id,
-                    "users": [user.to_dict() for user in users],
-                },
-            )
-            return
-
-        if route_path == "/incidents/query":
-            request_id = _request_id(self)
-            try:
-                payload = self.read_json_body()
-            except (TypeError, ValueError) as exc:
-                self.write_json(HTTPStatus.BAD_REQUEST, _error_payload("invalid_request", str(exc), request_id))
-                return
-            scope = _resource_scope_from_payload(payload)
-            actor = _authorize(self, PERMISSION_VIEW_INCIDENT, scope, request_id)
-            if actor is None:
-                return
-            incidents = asyncio.run(incident_store.list_active())
-            filtered = [
-                incident
-                for incident in incidents
-                if actor.can(PERMISSION_VIEW_INCIDENT, _incident_resource_scope(incident))
-            ]
-            _record_gateway_audit(actor, request_id=request_id, action="incident_query", result="success")
-            self.write_json(
-                HTTPStatus.OK,
-                {"service": APP_NAME, "status": "ok", "request_id": request_id, "incidents": filtered},
-            )
-            return
-
-        if route_path == "/audit/query":
-            request_id = _request_id(self)
-            try:
-                payload = self.read_json_body()
-            except (TypeError, ValueError) as exc:
-                self.write_json(HTTPStatus.BAD_REQUEST, _error_payload("invalid_request", str(exc), request_id))
-                return
-            actor = _authorize(self, PERMISSION_QUERY_AUDIT, _resource_scope_from_payload(payload), request_id)
-            if actor is None:
-                return
-            rows = asyncio.run(
-                audit_log.query_audit(
-                    who=payload.get("who"),
-                    cluster=payload.get("cluster"),
-                    namespace=payload.get("namespace"),
-                    limit=int(payload.get("limit") or 100),
-                )
-            )
-            _record_gateway_audit(actor, request_id=request_id, action="audit_query", result="success")
-            self.write_json(HTTPStatus.OK, {"service": APP_NAME, "status": "ok", "request_id": request_id, "rows": rows})
-            return
-
-        if route_path == "/k8s/read":
-            request_id = _request_id(self)
-            try:
-                payload = self.read_json_body()
-                actor = _authorize(self, PERMISSION_K8S_READ, _resource_scope_from_payload(payload), request_id)
-                if actor is None:
-                    return
-                envelope = build_read_envelope(payload)
-            except (TypeError, ValueError) as exc:
-                self.write_json(
-                    HTTPStatus.BAD_REQUEST,
-                    {"service": APP_NAME, "status": "invalid", "error": str(exc)},
-                )
-                return
-
-            connector_url = os.getenv("AIOPS_CONNECTOR_URL", "")
-            if not connector_url:
-                self.write_json(
-                    HTTPStatus.SERVICE_UNAVAILABLE,
-                    {
-                        "service": APP_NAME,
-                        "status": "failed",
-                        "request_id": request_id,
-                        "error": {"code": "connector_offline", "message": "AIOPS_CONNECTOR_URL is not set"},
-                    },
-                )
-                return
-
-            route = next((item for item in _ROUTES.values() if item.cluster_id == envelope.cluster_id), None)
-            if route is None:
-                self.write_json(
-                    HTTPStatus.SERVICE_UNAVAILABLE,
-                    {
-                        "service": APP_NAME,
-                        "status": "failed",
-                        "error": {"code": "connector_offline", "message": "no connector route for cluster"},
-                    },
-                )
-                return
-            result = dispatch_read_envelope(envelope, route=route, connector_url=connector_url)
-            _record_gateway_audit(
-                actor,
-                request_id=request_id,
-                action="k8s_read",
-                result=result.status,
-                cluster=envelope.cluster_id,
-                namespace=envelope.namespace,
-                permission=PERMISSION_K8S_READ,
-                decision="allow",
-                resource_scope=_resource_scope_from_payload(payload),
-            )
-            status = HTTPStatus.OK if result.status in {"succeeded", "failed"} else HTTPStatus.BAD_REQUEST
-            response_payload = result.to_dict()
-            response_payload["audit"] = actor.audit_context(request_id)
-            self.write_json(status, response_payload)
-            return
-
         if route_path == "/webhooks/alertmanager":
             length = int(self.headers.get("Content-Length", "0") or "0")
-            body = self.rfile.read(length) if length > 0 else b""
-            status, payload = handle_http_request(body, dict(self.headers))
+            status, payload = handle_alertmanager_request(self.rfile.read(length) if length else b"", dict(self.headers), _incident_service())
             self.write_json(status, payload)
             return
+        self.write_not_found()
 
-        if route_path in {"/notifications/send", "/api/notifications/send"}:
-            try:
-                payload = self.read_json_body()
-            except (TypeError, ValueError) as exc:
-                self.write_json(HTTPStatus.BAD_REQUEST, {"ok": False, "message": str(exc)})
-                return
-            status, result = notification_center.handle_send_http_request(payload)
-            self.write_json(status, result)
+    def do_PATCH(self) -> None:  # noqa: N802
+        route_path = urlparse(self.path).path
+        if self._dispatch(route_path):
             return
+        self.write_not_found()
 
-        if route_path in {"/notifications/retry", "/api/notifications/retry"}:
-            try:
-                payload = self.read_json_body()
-            except (TypeError, ValueError) as exc:
-                self.write_json(HTTPStatus.BAD_REQUEST, {"ok": False, "message": str(exc)})
-                return
-            status, result = notification_center.handle_retry_http_request(payload)
-            self.write_json(status, result)
-            return
-
-        if route_path == "/api/approval-requests":
-            _handle_approval_create(self)
-            return
-
-        action_match = _approval_action(route_path)
-        if action_match:
-            approval_id, action = action_match
-            _handle_approval_decision(self, approval_id, action)
-            return
-
-        if route_path != "/connectors/register":
+    def do_PUT(self) -> None:  # noqa: N802
+        if not self._dispatch(urlparse(self.path).path):
             self.write_not_found()
-            return
 
-        try:
-            payload = self.read_json_body()
-            connector_id = str(payload["connector_id"])
-            cluster_id = str(payload["cluster_id"])
-        except (KeyError, ValueError, TypeError) as exc:
-            self.write_json(
-                HTTPStatus.BAD_REQUEST,
-                {"service": APP_NAME, "status": "invalid", "error": str(exc)},
-            )
-            return
-
-        route = ConnectorRoute(
-            cluster_id=cluster_id,
-            connector_id=connector_id,
-            session_id=f"session-{uuid.uuid4().hex}",
-        )
-        _ROUTES[connector_id] = route
-        self.write_json(
-            HTTPStatus.CREATED,
-            {
-                "service": APP_NAME,
-                "status": "registered",
-                "route": asdict(route),
-            },
-        )
+    def do_DELETE(self) -> None:  # noqa: N802
+        if not self._dispatch(urlparse(self.path).path):
+            self.write_not_found()
 
 
-def _parse_incident_view_route(path: str) -> str | None:
-    parts = [part for part in urlparse(path).path.split("/") if part]
-    if len(parts) == 2 and parts[0] == "incidents" and parts[1].strip():
-        return parts[1].strip()
-    return None
-
-
-def _first_query_value(query: dict[str, list[str]], *keys: str) -> str | None:
-    for key in keys:
-        values = query.get(key)
-        if values and values[0].strip():
-            return values[0].strip()
-    return None
-
-
-def _query_limit(query: dict[str, list[str]]) -> int:
-    values = query.get("limit")
-    if not values:
-        return 100
-    try:
-        return max(1, min(int(values[0]), 500))
-    except ValueError:
-        return 100
-
-
-def _query_offset(query: dict[str, list[str]]) -> int:
-    values = query.get("offset")
-    if not values:
-        return 0
-    try:
-        return max(0, int(values[0]))
-    except ValueError:
-        return 0
-
-
-def _query_float(query: dict[str, list[str]], key: str) -> float | None:
-    values = query.get(key)
-    if not values or not values[0].strip():
-        return None
-    try:
-        return float(values[0])
-    except ValueError:
-        return None
-
-
-def _approval_detail_id(route_path: str) -> str | None:
-    prefix = "/api/approval-requests/"
-    if not route_path.startswith(prefix):
-        return None
-    suffix = route_path[len(prefix):].strip("/")
-    if not suffix or "/" in suffix:
-        return None
-    return suffix
-
-
-def _approval_action(route_path: str) -> tuple[str, str] | None:
-    prefix = "/api/approval-requests/"
-    if not route_path.startswith(prefix):
-        return None
-    parts = [part for part in route_path[len(prefix):].split("/") if part]
-    if len(parts) != 2 or parts[1] not in {"approve", "reject", "cancel", "expire"}:
-        return None
-    return parts[0], parts[1]
-
-
-def _handle_approval_create(handler: JsonHandler) -> None:
-    request_id = _request_id(handler)
-    try:
-        payload = handler.read_json_body()
-    except (TypeError, ValueError) as exc:
-        handler.write_json(HTTPStatus.BAD_REQUEST, _error_payload("invalid_request", str(exc), request_id))
-        return
-
-    try:
-        normalized = approval_service.normalize_create_payload(payload)
-    except approval_service.ApprovalServiceError as exc:
-        handler.write_json(exc.status, _error_payload(exc.code, exc.message, request_id))
-        return
-
-    actor = _authorize(handler, PERMISSION_VIEW_INCIDENT, _resource_scope_from_approval_payload(normalized), request_id)
-    if actor is None:
-        return
-    try:
-        approval, idempotent = approval_service.create_request(payload, actor_id=actor.actor_id, request_id=request_id)
-    except approval_service.ApprovalServiceError as exc:
-        handler.write_json(exc.status, _approval_error_payload(exc, request_id))
-        return
-
-    scope = _approval_resource_scope(approval)
-    if not actor.can(PERMISSION_VIEW_INCIDENT, scope):
-        _record_approval_audit(
-            actor,
-            request_id=request_id,
-            action="approval_create",
-            result="forbidden",
-            permission=PERMISSION_VIEW_INCIDENT,
-            decision="deny",
-            resource_scope=scope,
-        )
-        handler.write_json(
-            HTTPStatus.FORBIDDEN,
-            _error_payload("forbidden", f"permission denied: {PERMISSION_VIEW_INCIDENT}", request_id),
-        )
-        return
-    if not idempotent:
-        notification_result = _send_approval_notification("approval_required", approval, dedupe_suffix="required")
-        approval = approval_service.mark_notification_result(approval["approval_id"], notification_result) or approval
-    _record_approval_audit(
-        actor,
-        request_id=request_id,
-        action="approval_create",
-        result="idempotent" if idempotent else "success",
-        permission=PERMISSION_VIEW_INCIDENT,
-        decision="allow",
-        resource_scope=scope,
-        approval=approval,
-    )
-    handler.write_json(
-        HTTPStatus.OK if idempotent else HTTPStatus.CREATED,
-        {
-            "service": APP_NAME,
-            "status": "ok",
-            "request_id": request_id,
-            "idempotent": idempotent,
-            "approval_request": approval,
-        },
-    )
-
-
-def _handle_approval_decision(handler: JsonHandler, approval_id: str, action: str) -> None:
-    request_id = _request_id(handler)
-    try:
-        payload = handler.read_json_body()
-    except (TypeError, ValueError) as exc:
-        handler.write_json(HTTPStatus.BAD_REQUEST, _error_payload("invalid_request", str(exc), request_id))
-        return
-    approval = approval_service.get_request(approval_id)
-    if approval is None:
-        handler.write_json(HTTPStatus.NOT_FOUND, _error_payload("not_found", "approval request not found", request_id))
-        return
-    scope = _approval_resource_scope(approval)
-    actor = _authorize(handler, PERMISSION_APPROVE_ACTION, scope, request_id)
-    if actor is None:
-        _record_approval_authorization_deny_audit(
-            _actor_from_request(handler),
-            request_id=request_id,
-            result="forbidden" if _actor_from_request(handler) is not None else "unauthorized",
-            permission=PERMISSION_APPROVE_ACTION,
-            resource_scope=scope,
-            approval=approval,
-        )
-        return
-
-    decision = {
-        "approve": approval_service.APPROVED,
-        "reject": approval_service.REJECTED,
-        "cancel": approval_service.CANCELLED,
-        "expire": approval_service.EXPIRED,
-    }[action]
-    reason = payload.get("reason")
-    try:
-        updated, idempotent = approval_service.decide(
-            approval_id,
-            decision=decision,
-            actor_id=actor.actor_id,
-            reason=str(reason).strip() if reason is not None else None,
-            request_id=request_id,
-        )
-    except approval_service.ApprovalServiceError as exc:
-        result = exc.approval or approval
-        _record_approval_audit(
-            actor,
-            request_id=request_id,
-            action=f"approval_{action}",
-            result=exc.code,
-            permission=PERMISSION_APPROVE_ACTION,
-            decision="deny",
-            resource_scope=scope,
-            approval=result,
-        )
-        handler.write_json(exc.status, _approval_error_payload(exc, request_id))
-        return
-
-    if not idempotent:
-        _send_approval_notification("approval_result", updated, dedupe_suffix=decision)
-    _record_approval_audit(
-        actor,
-        request_id=request_id,
-        action=f"approval_{action}",
-        result="idempotent" if idempotent else "success",
-        permission=PERMISSION_APPROVE_ACTION,
-        decision=decision,
-        resource_scope=scope,
-        approval=updated,
-    )
-    handler.write_json(
-        HTTPStatus.OK,
-        {
-            "service": APP_NAME,
-            "status": "ok",
-            "request_id": request_id,
-            "idempotent": idempotent,
-            "approval_request": updated,
-        },
-    )
-
-
-def _resource_scope_from_approval_payload(payload: dict[str, Any]) -> Scope:
-    raw = payload.get("resource_scope") if isinstance(payload.get("resource_scope"), dict) else {}
-    return resource_scope(
-        service=str(raw.get("service_id") or raw.get("service") or "").strip() or None,
-        team=str(raw.get("team_id") or raw.get("team") or "").strip() or None,
-        namespace=str(raw.get("namespace") or "").strip() or None,
-    )
-
-
-def _send_approval_notification(notification_type: str, approval: dict[str, Any], *, dedupe_suffix: str) -> dict[str, Any]:
-    payload = {
-        "notification_type": notification_type,
-        "notification_id": f"{notification_type}-{approval['approval_id']}",
-        "incident_id": approval["incident_id"],
-        "approval_id": approval["approval_id"],
-        "summary": approval["action_summary"],
-        "risk_level": approval["risk_level"],
-        "dedupe_key": f"{notification_type}:{approval['approval_id']}:{dedupe_suffix}",
-        "context": {
-            "incident_id": approval["incident_id"],
-            "session_id": approval["session_id"],
-            "action_proposal_id": approval["action_proposal_id"],
-            "approval_id": approval["approval_id"],
-            "risk_level": approval["risk_level"],
-            "status": approval["status"],
-            "resource_scope": approval.get("resource_scope") or {},
-            **(approval.get("resource_scope") or {}),
-        },
-    }
-    try:
-        return notification_center.send_notification(payload)
-    except Exception as exc:
-        return {
-            "ok": False,
-            "delivery": {
-                "delivery_status": "failed",
-                "last_delivery_error": str(exc),
-            },
-        }
-
-
-def _record_approval_audit(
-    actor: Actor,
-    *,
-    request_id: str,
-    action: str,
-    result: str,
-    permission: str,
-    decision: str,
-    resource_scope: Scope,
-    approval: dict[str, Any] | None = None,
+def _record_connector_command_result(
+    conn: Any,
+    command_id: str,
+    result: dict[str, object],
+    now: float,
 ) -> None:
-    _record_gateway_audit(
-        actor,
-        request_id=request_id,
-        action=action,
-        result=result,
-        incident_id=approval.get("incident_id") if approval else None,
-        permission=permission,
-        decision=decision,
-        resource_scope=resource_scope,
-        approval_id=approval.get("approval_id") if approval else None,
-        action_proposal_id=approval.get("action_proposal_id") if approval else None,
-    )
-
-
-def _actor_from_request(handler: JsonHandler) -> Actor | None:
-    token = _extract_bearer_token(handler.headers.get("Authorization"))
-    session = _SESSIONS.get(token or "")
-    return session.actor if session is not None else None
-
-
-def _record_approval_authorization_deny_audit(
-    actor: Actor | None,
-    *,
-    request_id: str,
-    result: str,
-    permission: str,
-    resource_scope: Scope,
-    approval: dict[str, Any],
-) -> None:
-    asyncio.run(
-        audit_log.record_audit(
-            who=actor.username if actor else "anonymous",
-            what="approval_authorize",
-            trigger="gateway",
-            tool_level="control-plane",
-            tool_name="gateway",
-            result=result,
-            incident_id=approval.get("incident_id"),
-            actor=actor.actor_id if actor else None,
-            role=_audit_role(actor) if actor else None,
-            scope=actor.scope.to_dict() if actor else None,
-            request_id=request_id,
-            permission=permission,
-            decision="deny",
-            resource_scope=resource_scope.to_dict(),
-            approval_id=approval.get("approval_id"),
-            action_proposal_id=approval.get("action_proposal_id"),
-        )
-    )
-
-
-def _approval_error_payload(exc: approval_service.ApprovalServiceError, request_id: str) -> dict[str, Any]:
-    payload = _error_payload(exc.code, exc.message, request_id)
-    if exc.approval is not None:
-        payload["approval_request"] = exc.approval
-    return payload
+    _CONNECTOR_ENROLLMENTS.record_verification_result_in(conn, command_id, result, now)
+    _change_requests().record_validation_result_in(conn, command_id, result, now)
+    _kubernetes_change_executions().record_result_in(conn, command_id, result, now)
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="AIOps K8s Gateway service")
+    parser = argparse.ArgumentParser(description="AIOps Gateway service")
     parser.add_argument("--host", default=os.getenv("AIOPS_GATEWAY_HOST", "0.0.0.0"))
     parser.add_argument("--port", type=int, default=int(os.getenv("AIOPS_GATEWAY_PORT", "8080")))
     return parser
 
 
+def _investigation_worker_config():
+    automatic = os.getenv("AIOPS_DSH_AUTOMATIC_INVESTIGATION_ENABLED", "false").strip().lower()
+    if automatic not in {"true", "false"}:
+        raise ValueError("AIOPS_DSH_AUTOMATIC_INVESTIGATION_ENABLED must be true or false")
+    raw_ids = os.getenv("AIOPS_DSH_INVESTIGATION_IDS")
+    ids = None
+    if raw_ids is not None:
+        values = json.loads(raw_ids)
+        if not isinstance(values, list) or any(
+                not isinstance(value, str) or not value or len(value) > 200
+                or value != value.strip() or "/" in value for value in values):
+            raise ValueError("AIOPS_DSH_INVESTIGATION_IDS must be a JSON array of exact IDs")
+        ids = frozenset(values)
+    raw_cutoff = os.getenv("AIOPS_DSH_INVESTIGATION_CREATED_AFTER")
+    target = os.getenv("AIOPS_DSH_INVESTIGATION_TARGET_ID")
+    cutoff = None if raw_cutoff is None else float(raw_cutoff)
+    if (cutoff is None) != (target is None) or cutoff is not None and (
+            not math.isfinite(cutoff) or not target or target != target.strip() or len(target) > 200):
+        raise ValueError("Investigation boundary requires a finite cutoff and exact deployment target")
+    return automatic == "true", ids, cutoff, target
+
+
 def main() -> None:
-    """Start the Gateway HTTP service."""
     args = _build_parser().parse_args()
-    serve(GatewayHandler, host=args.host, port=args.port)
+    _dsh_web_entry()
+    automatic, investigation_ids, cutoff, target = _investigation_worker_config()
+    start_incident_reconciler(_incident_service(), connector_commands=_CONNECTOR_COMMANDS)
+    investigations = _dsh_investigations(automatic_investigation_enabled=True) if automatic else _dsh_investigations()
+    start_dsh_investigations(investigations, investigation_ids=investigation_ids,
+                             created_after=cutoff, deployment_target_id=target)
+    if investigation_ids is None and cutoff is None:
+        start_change_planning(_dsh_change_planning())
+    notification_requests.start_notification_handoff(
+        notification_requests.NotificationOutbox(_DATABASE),
+        sender=notification_handoff_http.send_notification_request,
+        change_reconciler=lambda: reconcile_change_notifications(_DATABASE),
+    )
+    retention_stop = threading.Event()
+    retention = tool_fact_retention_runtime.start(_dsh_tool_access(), stop_event=retention_stop)
+    callback = None
+    try:
+        _observability_runtime().start(_dsh_tool_access())
+        callback = start_tool_callback(os.environ, _dsh_tool_access)
+        serve(GatewayHandler, host=args.host, port=args.port)
+    finally:
+        try:
+            retention_stop.set()
+            retention.join(timeout=2)
+            if callback is not None:
+                callback.shutdown()
+                callback.server_close()
+        finally:
+            _observability_runtime().close()
 
 
 if __name__ == "__main__":

@@ -9,8 +9,6 @@ services:
       AIOPS_GATEWAY_HOST: 0.0.0.0
       AIOPS_GATEWAY_PORT: "8080"
       AIOPS_CONNECTOR_URL: http://connector:8081
-      AIOPS_HERMES_URL: http://hermes:8082
-      AIOPS_GATEWAY_WRITEBACK_SECRET: smoke-writeback-secret
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/healthz"]
       interval: 5s
@@ -30,7 +28,9 @@ services:
       AIOPS_CLUSTER_ID: smoke-cluster
       AIOPS_NAMESPACE_SCOPE: default
       AIOPS_CONNECTOR_CAPABILITIES: health,validate
+      AIOPS_CONNECTOR_CREDENTIAL: replace-with-enrollment-credential
       AIOPS_GATEWAY_URL: http://gateway:8080
+      AIOPS_CONNECTOR_ALLOW_INSECURE_GATEWAY: "true"
     depends_on:
       gateway:
         condition: service_healthy
@@ -40,42 +40,18 @@ services:
       timeout: 3s
       retries: 12
 
-  hermes:
-    image: aiops-hermes:smoke
-    build:
-      context: .
-      dockerfile: Dockerfile.aiops
-      target: hermes-smoke
-    environment:
-      AIOPS_HERMES_HOST: 0.0.0.0
-      AIOPS_HERMES_PORT: "8082"
-      AIOPS_GATEWAY_URL: http://gateway:8080
-      AIOPS_GATEWAY_WRITEBACK_SECRET: smoke-writeback-secret
-    depends_on:
-      gateway:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8082/healthz"]
-      interval: 5s
-      timeout: 3s
-      retries: 12
-
   smoke:
-    image: aiops-hermes:smoke
+    image: aiops-gateway:smoke
     build:
       context: .
       dockerfile: Dockerfile.aiops
-      target: hermes-smoke
+      target: gateway
     command: ["python3", "-m", "runtime.service_mesh_smoke"]
     environment:
       AIOPS_SMOKE_GATEWAY_URL: http://gateway:8080
-      AIOPS_SMOKE_HERMES_URL: http://hermes:8082
       AIOPS_SMOKE_CONNECTOR_URL: http://connector:8081
-      AIOPS_GATEWAY_WRITEBACK_SECRET: smoke-writeback-secret
     depends_on:
       gateway:
         condition: service_healthy
       connector:
-        condition: service_healthy
-      hermes:
         condition: service_healthy

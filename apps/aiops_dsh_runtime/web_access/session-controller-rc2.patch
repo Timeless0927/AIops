@@ -1,0 +1,146 @@
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -1,7 +1,7 @@
+ import { hostname } from "node:os";
+ import { isAbsolute, resolve } from "node:path";
+ import z from "@deepseek-ai/schemastery";
+-import { AssistantStreamAccumulator, ReasoningEffortId, assistantStreamChunks, createUserMessage, errorChain, freezeMessage } from "@deepseek-ai/dsh-llm";
++import { BlockAssembler, expandAssistantStream, AssistantStreamAccumulator, ReasoningEffortId, assistantStreamChunks, createUserMessage, errorChain, freezeMessage } from "@deepseek-ai/dsh-llm";
+ import { canOpenNativePath, nativeFileApplications, nativeFileManager, openNativeAssociatedPath, openNativeFileApplication, revealNativePath } from "@deepseek-ai/dsh-native-command";
+ import { SessionQueryError } from "@deepseek-ai/dsh-session-query";
+ import { Remote, RemoteError, TypertRemoteService, principalOf, remoteErrorOf } from "@deepseek-ai/dsh-typert-protocol";
+@@ -1472,7 +1472,7 @@
+ 	* @param signal - caller cancellation for persistence reads.
+ 	* @returns a contiguous event page.
+ 	*/
+-	async page(request, signal) {
++	async page(request, signal, viewer = () => {}) {
+ 		const env_1 = {
+ 			stack: [],
+ 			error: void 0,
+@@ -1485,6 +1485,7 @@
+ 			const source = __addDisposableResource$2(env_1, await this.sourceFor(request.address, signal, false), false);
+ 			signal.throwIfAborted();
+ 			const sourceLog = source.events;
++			viewer("context", sourceLog);
+ 			const sourceCursor = sourceLog.at(-1)?.seq ?? -1;
+ 			if (throughSeq > sourceCursor) throw new RemoteError("gateway/bad-request", `session page through seq ${String(throughSeq)} is past cursor ${String(sourceCursor)}`, {});
+ 			/* v8 ignore next -- Session and persistence validation guarantee a dense zero-based event prefix. */
+@@ -1507,7 +1508,7 @@
+ 	* @param signal - stream cancellation owned by the Remote carrier.
+ 	* @returns a complete opening snapshot followed by gap-free durable events and opted-in assistant frames.
+ 	*/
+-	async *follow(request, signal) {
++	async *follow(request, signal, activate = true, viewer = () => {}) {
+ 		validateHistoryWindow(request);
+ 		const { address } = request;
+ 		const target = addressId(address);
+@@ -1565,6 +1566,7 @@
+ 			try {
+ 				const source = __addDisposableResource$2(env_2, await this.sourceFor(address, signal, true), false);
+ 				const events = source.events;
++			viewer("context", events);
+ 				signal.throwIfAborted();
+ 				const cursor = source.cursor;
+ 				snapshotCursor = cursor;
+@@ -1583,7 +1585,7 @@
+ 					} : projectionBlock(source.projections),
+ 					...assistantStream === void 0 ? {} : { assistantStream }
+ 				};
+-				if (address.kind === "session" && source.source === "prepared") {
++				if (activate && address.kind === "session" && source.source === "prepared") {
+ 					const promotion = source.retain();
+ 					try {
+ 						this.promote(promotion);
+@@ -3058,11 +3060,19 @@
+ 		* @param signal - cancellation for persistence reads and summary generation.
+ 		* @returns visible Session summaries ordered by activity.
+ 		*/
++		setViewerProjector(factory) { this.viewerProjector = factory; }
++		viewer() {
++			const principal = principalOf(this.ctx.invocation);
++			if (principal.kind === "owner") return (_kind, value) => value;
++			if (!this.viewerProjector) throw new RemoteError("remote-access/denied", "Viewer projection unavailable", {});
++			return this.viewerProjector(principal, { BlockAssembler, AssistantStreamAccumulator, expandAssistantStream });
++		}
+ 		async list(_request, signal) {
+-			return { items: (await this.listState.list(signal)).filter((item) => this.ctx.remoteAccess.allows({
++			const view = this.viewer();
++			return view("list", { items: (await this.listState.list(signal)).filter((item) => this.ctx.remoteAccess.allows({
+ 				kind: "session",
+ 				id: item.sessionId
+-			})) };
++			})) });
+ 		}
+ 		/**
+ 		* Search visible Session content without resuming an Agent. A non-owner
+@@ -3259,8 +3269,10 @@
+ 		* @param signal - cancellation for persistence reads.
+ 		* @returns one chronological page.
+ 		*/
+-		page(request, signal) {
+-			return this.history.page(request, signal);
++		async page(request, signal) {
++			const view = this.viewer();
++			const result = await this.history.page(request, signal, (kind, value) => view(kind, value, request.address.sessionId));
++			return view("page", result, request.address.sessionId);
+ 		}
+ 		/**
+ 		* Follow one Session log from its opening or resume cursor.
+@@ -3269,8 +3281,12 @@
+ 		* @returns a complete opening snapshot followed by gap-free durable event
+ 		*   frames and optional cursorless assistant-stream frames.
+ 		*/
+-		follow(request, signal) {
+-			return this.history.follow(request, signal);
++		async *follow(request, signal) {
++			const view = this.viewer();
++			const owner = principalOf(this.ctx.invocation).kind === "owner";
++			for await (const frame of this.history.follow(request, signal, owner, (kind, value) => view(kind, value, request.address.sessionId))) {
++				yield view("follow", frame, request.address.sessionId);
++			}
+ 		}
+ 		/**
+ 		* Read exact projections, returning cached hints only when migration is required.
+@@ -3279,6 +3295,10 @@
+ 		* @returns a sequenced baseline, cached hints when migration is deferred, or null when absent.
+ 		*/
+ 		async projections(request, signal) {
++			const view = this.viewer();
++			return view("projections", await this.viewerProjections(request, signal), request.sessionId);
++		}
++		async viewerProjections(request, signal) {
+ 			const { sessionId } = request;
+ 			if (sessionId.length === 0) throw new RemoteError("gateway/bad-request", "sessionId must not be empty", {});
+ 			try {
+@@ -3336,26 +3356,27 @@
+ 		* @returns one complete baseline followed by live replacement frames.
+ 		*/
+ 		async *control(signal) {
++			const view = this.viewer();
+ 			for await (const frame of this.controlState.control(signal)) switch (frame.type) {
+ 				case "baseline": {
+ 					const projections = Object.fromEntries(Object.entries(frame.value.projections).filter(([sessionId]) => this.ctx.remoteAccess.allows({
+ 						kind: "session",
+ 						id: sessionId
+ 					})));
+-					yield {
++					yield view("control", {
+ 						type: "baseline",
+ 						value: {
+ 							...frame.value,
+ 							projections
+ 						}
+-					};
++					});
+ 					break;
+ 				}
+ 				case "projection":
+ 					if (this.ctx.remoteAccess.allows({
+ 						kind: "session",
+ 						id: frame.sessionId
+-					})) yield frame;
++					})) yield view("control", frame);
+ 					break;
+ 				/* v8 ignore next -- closed control-frame union. */
+ 				default: assertNever(frame);

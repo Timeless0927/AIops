@@ -1,25 +1,69 @@
 from __future__ import annotations
 
 import time
+import sys
 from pathlib import Path
 
 import pytest
 
-from toolsets.topology_store import (
+from apps.mcp_topology import store as topology_store
+from apps.mcp_topology.facade import get_service_topology
+
+from aiops.k8s.inventory import (
     KubernetesConfigMap,
     KubernetesInventory,
     KubernetesService,
     KubernetesWorkload,
+)
+from apps.mcp_topology.store import (
     ServiceEdge,
     ServiceRecord,
     TopologyStore,
-    get_service_topology,
     normalize_service_identity,
 )
 
 
 def _store(tmp_path: Path, *, stale_after_seconds: int = 300) -> TopologyStore:
     return TopologyStore(tmp_path / "topology.db", stale_after_seconds=stale_after_seconds)
+
+
+@pytest.mark.parametrize("legacy_data_dir", [None, "diagnosis"])
+def test_default_db_path_is_topology_owned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, legacy_data_dir: str | None,
+) -> None:
+    monkeypatch.delenv("AIOPS_TOPOLOGY_DB_PATH", raising=False)
+    monkeypatch.delenv("AIOPS_DATA_DIR", raising=False)
+    if legacy_data_dir:
+        monkeypatch.setenv("AIOPS_DATA_DIR", str(tmp_path / legacy_data_dir))
+    connect = topology_store.sqlite3.connect
+
+    def connect_in_tmp(db_path: str, **kwargs):
+        assert db_path == "/data/aiops/topology.db"
+        return connect(str(tmp_path / "isolated-default.db"), **kwargs)
+
+    # Keep the public constructor's default-path check away from real /data.
+    monkeypatch.setattr(Path, "mkdir", lambda *args, **kwargs: None)
+    monkeypatch.setattr(topology_store.sqlite3, "connect", connect_in_tmp)
+    with TopologyStore() as store:
+        assert store.db_path == Path("/data/aiops/topology.db")
+        store.upsert_service(ServiceRecord("cluster-a", "default", "checkout"))
+        assert store.read("cluster-a", "default", "checkout")["service"]["found"] is True
+
+
+def test_env_db_path_persists_and_is_used_by_facade(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    db_path = tmp_path / "topology" / "catalog.db"
+    diagnosis_dir = tmp_path / "diagnosis"
+    monkeypatch.setenv("AIOPS_TOPOLOGY_DB_PATH", str(db_path))
+    monkeypatch.setenv("AIOPS_DATA_DIR", str(diagnosis_dir))
+    with TopologyStore() as store:
+        assert store.db_path == db_path
+        store.upsert_service(ServiceRecord("cluster-a", "default", "checkout"))
+
+    result = get_service_topology({"cluster_id": "cluster-a", "namespace": "default", "service": "checkout"})
+    assert result.status == "succeeded"
+    assert result.data["service"]["service_id"] == "cluster-a/default/checkout"
+    assert db_path.is_file()
+    assert not diagnosis_dir.exists()
 
 
 def test_service_identity_normalizes_cluster_namespace_and_service() -> None:
@@ -60,7 +104,7 @@ def test_upsert_service_records_app_label_and_workload(tmp_path: Path) -> None:
         )
     )
 
-    topology = store.get_service_topology("cluster-a", "default", "checkout")
+    topology = store.read("cluster-a", "default", "checkout")
 
     assert topology["service"]["found"] is True
     assert topology["service"]["service_category"] == "clusterip"
@@ -87,13 +131,14 @@ def test_kubernetes_inventory_matches_service_and_deployment_app_label(tmp_path:
                 kind="Deployment",
                 name="checkout-api",
                 namespace="default",
-                labels={"app": "checkout"},
+                labels={"app": "workload-metadata"},
+                pod_labels={"app": "checkout"},
             ),
         ),
     )
 
     store.ingest_kubernetes_inventory(inventory)
-    topology = store.get_service_topology("cluster-a", "default", "checkout")
+    topology = store.read("cluster-a", "default", "checkout")
 
     assert topology["service"]["workload_kind"] == "Deployment"
     assert topology["service"]["workload_name"] == "checkout-api"
@@ -134,7 +179,7 @@ def test_kubernetes_inventory_matches_recommended_app_label_without_mismatch(tmp
     )
 
     store.ingest_kubernetes_inventory(inventory)
-    topology = store.get_service_topology("cluster-a", "default", "checkout")
+    topology = store.read("cluster-a", "default", "checkout")
 
     assert topology["service"]["workload_kind"] == "Deployment"
     assert topology["service"]["identity_warnings"] == []
@@ -164,7 +209,7 @@ def test_kubernetes_inventory_warns_for_unmatched_app_label(tmp_path: Path) -> N
     )
 
     store.ingest_kubernetes_inventory(inventory)
-    topology = store.get_service_topology("cluster-a", "default", "checkout")
+    topology = store.read("cluster-a", "default", "checkout")
 
     assert topology["service"]["workload_kind"] is None
     assert "service_app_label_without_matching_workload" in topology["service"]["identity_warnings"]
@@ -188,7 +233,7 @@ def test_manual_edge_round_trips_with_confidence_source_and_freshness(tmp_path: 
         )
     )
 
-    topology = store.get_service_topology("cluster-a", "default", "checkout")
+    topology = store.read("cluster-a", "default", "checkout")
 
     assert topology["edges"]["incoming"] == []
     assert len(topology["edges"]["outgoing"]) == 1
@@ -225,7 +270,7 @@ def test_k8s_config_edge_is_weak_evidence_with_warning(tmp_path: Path) -> None:
     )
 
     store.ingest_kubernetes_inventory(inventory)
-    topology = store.get_service_topology("cluster-a", "default", "checkout")
+    topology = store.read("cluster-a", "default", "checkout")
 
     assert len(topology["edges"]["outgoing"]) == 1
     edge = topology["edges"]["outgoing"][0]
@@ -267,7 +312,7 @@ def test_k8s_config_edge_can_read_config_map_values(tmp_path: Path) -> None:
     )
 
     store.ingest_kubernetes_inventory(inventory)
-    topology = store.get_service_topology("cluster-a", "default", "checkout")
+    topology = store.read("cluster-a", "default", "checkout")
 
     assert topology["edges"]["outgoing"][0]["to"]["service"] == "inventory"
     assert topology["edges"]["outgoing"][0]["source"] == "k8s_config"
@@ -306,7 +351,7 @@ def test_k8s_config_explicit_dns_namespace_does_not_match_same_name_service_else
     )
 
     store.ingest_kubernetes_inventory(inventory)
-    topology = store.get_service_topology("cluster-a", "default", "checkout")
+    topology = store.read("cluster-a", "default", "checkout")
 
     targets = {
         (edge["to"]["namespace"], edge["to"]["service"])
@@ -348,7 +393,7 @@ def test_k8s_config_short_name_stays_in_workload_namespace(tmp_path: Path) -> No
     )
 
     store.ingest_kubernetes_inventory(inventory)
-    topology = store.get_service_topology("cluster-a", "staging", "checkout")
+    topology = store.read("cluster-a", "staging", "checkout")
 
     targets = {
         (edge["to"]["namespace"], edge["to"]["service"])
@@ -376,7 +421,7 @@ def test_stale_service_and_edge_are_reported(tmp_path: Path) -> None:
         )
     )
 
-    topology = store.get_service_topology("cluster-a", "default", "checkout")
+    topology = store.read("cluster-a", "default", "checkout")
 
     assert topology["freshness"]["stale"] is True
     assert topology["freshness"]["service"]["stale"] is True
@@ -401,7 +446,7 @@ def test_new_edge_does_not_hide_stale_service_catalog(tmp_path: Path) -> None:
         )
     )
 
-    topology = store.get_service_topology("cluster-a", "default", "checkout")
+    topology = store.read("cluster-a", "default", "checkout")
 
     assert topology["freshness"]["stale"] is True
     assert topology["freshness"]["observed_at"] == pytest.approx(old_ts)
@@ -410,16 +455,22 @@ def test_new_edge_does_not_hide_stale_service_catalog(tmp_path: Path) -> None:
     assert topology["edges"]["outgoing"][0]["freshness"]["stale"] is False
 
 
-def test_get_service_topology_module_function_uses_db_path(tmp_path: Path) -> None:
+def test_get_service_topology_module_function_uses_db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    env_path = tmp_path / "unused" / "topology.db"
+    monkeypatch.setenv("AIOPS_TOPOLOGY_DB_PATH", str(env_path))
     db_path = tmp_path / "topology.db"
     store = TopologyStore(db_path)
     store.upsert_service(ServiceRecord("cluster-a", "default", "checkout"))
     store.close()
 
-    topology = get_service_topology("cluster-a", "default", "checkout", db_path=db_path)
+    result = get_service_topology(
+        {"cluster_id": "cluster-a", "namespace": "default", "service": "checkout"}, db_path=db_path,
+    )
+    topology = result.data
 
     assert topology["ok"] is True
     assert topology["service"]["service_id"] == "cluster-a/default/checkout"
+    assert not env_path.exists()
 
 
 def test_module_get_service_topology_does_not_grow_fd_count(tmp_path: Path) -> None:
@@ -433,20 +484,24 @@ def test_module_get_service_topology_does_not_grow_fd_count(tmp_path: Path) -> N
 
     baseline = len(list(fd_dir.iterdir()))
     for _ in range(200):
-        topology = get_service_topology("cluster-a", "default", "checkout", db_path=db_path)
+        with TopologyStore(db_path) as store:
+            topology = store.read("cluster-a", "default", "checkout")
         assert topology["ok"] is True
 
     assert len(list(fd_dir.iterdir())) <= baseline + 2
 
 
 def test_missing_service_returns_controlled_envelope(tmp_path: Path) -> None:
-    topology = _store(tmp_path).get_service_topology("cluster-a", "default", "missing")
+    topology = _store(tmp_path).read("cluster-a", "default", "missing")
 
     assert topology["ok"] is True
     assert topology["service"]["found"] is False
     assert "service_not_found" in topology["warnings"]
 
 
-def test_kubernetes_client_missing_dependency_is_controlled() -> None:
+def test_kubernetes_client_missing_dependency_is_controlled(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "kubernetes", None)
     with pytest.raises(RuntimeError, match="backend_unavailable"):
-        KubernetesInventory.from_kubernetes_client("cluster-a")
+        from apps.cluster_connector.discovery import load_inventory
+
+        load_inventory("cluster-a")

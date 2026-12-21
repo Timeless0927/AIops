@@ -1,0 +1,90 @@
+{
+  "release": "0.2.1-rc.2",
+  "source_commit": "332895e",
+  "packages": [
+    {
+      "package": "@deepseek-ai/dsh-client-connection",
+      "archive": "deepseek-ai-dsh-client-connection-0.2.1-rc.2.tgz",
+      "patch_mode": "connection",
+      "patch_metadata": "upstream.json"
+    },
+    {
+      "package": "@deepseek-ai/dsh-api-session-controller",
+      "archive": "deepseek-ai-dsh-api-session-controller-0.2.1-rc.2.tgz",
+      "patch_mode": "session_controller",
+      "patch_metadata": "session-upstream.json",
+      "client_artifact": "session"
+    },
+    {
+      "package": "@deepseek-ai/dsh-api-gateway",
+      "archive": "deepseek-ai-dsh-api-gateway-0.2.1-rc.2.tgz",
+      "patch_mode": "gateway",
+      "patch_metadata": "gateway-upstream.json"
+    },
+    {
+      "package": "@deepseek-ai/dsh-sdk-jsonrpc-server",
+      "archive": "deepseek-ai-dsh-sdk-jsonrpc-server-0.2.1-rc.2.tgz",
+      "patch_mode": "sdk_server",
+      "patch_metadata": "sdk-server-upstream.json"
+    },
+    {
+      "package": "@deepseek-ai/dsh-host-directory-picker",
+      "archive": "deepseek-ai-dsh-host-directory-picker-0.2.1-rc.2.tgz",
+      "tarball_sha256": "5a08e969e3d922f0c29e916d4915e171e422b25495800dc15f85d92d02e62fdc",
+      "lib_sha256": "a02b64f588a546c5278ba35ae4aca9825baf43c5f7a105c864698cb4805c3dd9"
+    },
+    {
+      "package": "@deepseek-ai/dsh-api-workspace-controller",
+      "archive": "deepseek-ai-dsh-api-workspace-controller-0.2.1-rc.2.tgz",
+      "tarball_sha256": "5dbfd90c5b03dc60fc962299a23e0f1a86f571f25d4675dce25becc928d33b6a",
+      "lib_sha256": "257848af0e4bacb15265660a3750c7909bb4002ab02a1c2a3188045f882ee39e"
+    },
+    {
+      "package": "@deepseek-ai/dsh-client-ui-session",
+      "archive": "deepseek-ai-dsh-client-ui-session-0.2.1-rc.2.tgz",
+      "client_artifact": "ui"
+    },
+    {
+      "package": "@deepseek-ai/dsh-client-web",
+      "archive": "deepseek-ai-dsh-client-web-0.2.1-rc.2.tgz",
+      "boot_artifact": "web"
+    },
+    {
+      "package": "@deepseek-ai/dsh-web-frontend",
+      "archive": "deepseek-ai-dsh-web-frontend-0.2.1-rc.2.tgz",
+      "boot_artifact": "frontend"
+    },
+    {
+      "package": "@deepseek-ai/dsh-web-app",
+      "archive": "deepseek-ai-dsh-web-app-0.2.1-rc.2.tgz",
+      "boot_artifact": "webapp"
+    },
+    {
+      "package": "@aiops/dsh-scoped-connection",
+      "version": "0.0.1",
+      "boot_artifact": "scoped"
+    },
+    {
+      "package": "@aiops/dsh-web-boot",
+      "version": "0.0.1",
+      "boot_artifact": "boot"
+    },
+    {
+      "package": "@aiops/dsh-trajectory-view",
+      "version": "0.0.1",
+      "boot_artifact": "trajectory"
+    },
+    {
+      "package": "@aiops/dsh-input-status",
+      "version": "0.0.1",
+      "boot_artifact": "input-status"
+    },
+    {
+      "package": "@aiops/dsh-attachments",
+      "version": "0.0.1",
+      "boot_artifact": "attachments"
+    }
+  ],
+  "client_artifacts_sha256": "283097ca532b6172091140e16bafc51f583cf9e39a8b91204b2c3340f764764e",
+  "boot_artifacts_sha256": "34ea3dba053e903fa4196f1f81289865ed9da5dbe8b27b03d4b6ae8e6b3b3642"
+}

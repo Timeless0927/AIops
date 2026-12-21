@@ -1,0 +1,7 @@
+{
+  "name": "@aiops/dsh-input-status",
+  "version": "0.0.1",
+  "type": "module",
+  "exports": {".": "./index.mjs", "./client": "./client.js"},
+  "dsh": {"client": {"platform": "web", "external": [], "inject": ["@deepseek-ai/dsh-client-ui-slots"]}}
+}

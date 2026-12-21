@@ -1,0 +1,20 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - deployment.yaml
+  - service.yaml
+  - networkpolicy.yaml
+patches:
+  - target:
+      kind: ConfigMap
+      name: aiops-runtime-config
+    patch: |-
+      apiVersion: v1
+      kind: ConfigMap
+      metadata:
+        name: aiops-runtime-config
+      data:
+        AIOPS_CHAT_SCANNER_ENABLED: "true"
+        AIOPS_CHAT_SCANNER_HOST: aiops-chat-attachment-scanner
+        AIOPS_CHAT_SCANNER_PORT: "3310"
+        AIOPS_CHAT_SCANNER_TIMEOUT: "5"

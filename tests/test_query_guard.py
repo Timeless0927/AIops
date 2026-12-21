@@ -2,29 +2,17 @@
 
 from __future__ import annotations
 
-import importlib.util
 from datetime import datetime
-from pathlib import Path
 
 import pytest
 
-
-def _load_module():
-    """按文件路径加载查询护栏模块。"""
-    module_path = Path(__file__).resolve().parents[1] / "toolsets" / "query_guard.py"
-    spec = importlib.util.spec_from_file_location("test_query_guard_module", module_path)
-    module = importlib.util.module_from_spec(spec)
-    assert spec is not None and spec.loader is not None
-    spec.loader.exec_module(module)
-    return module
+from aiops.observability import query_guard
 
 
 @pytest.mark.asyncio
 async def test_prometheus_query_gets_default_one_hour_window() -> None:
     """未传入时间窗时应自动补最近 1 小时。"""
-    module = _load_module()
-
-    result = await module.validate_prometheus_query("up", None, None)
+    result = await query_guard.validate_promql("up", None, None)
 
     assert result["allowed"] is True
     start = datetime.fromisoformat(result["start"].replace("Z", "+00:00"))
@@ -36,9 +24,7 @@ async def test_prometheus_query_gets_default_one_hour_window() -> None:
 @pytest.mark.asyncio
 async def test_loki_full_match_query_is_rejected() -> None:
     """全量匹配的 Loki 查询应被拒绝。"""
-    module = _load_module()
-
-    result = await module.validate_loki_query('{job=~".+"}', None, None, None)
+    result = await query_guard.validate_logql('{job=~".+"}', None, None, None)
 
     assert result["allowed"] is False
     assert "全量匹配" in result["message"]
@@ -47,10 +33,39 @@ async def test_loki_full_match_query_is_rejected() -> None:
 @pytest.mark.asyncio
 async def test_loki_query_gets_default_limit() -> None:
     """普通 Loki 查询应放行并补默认 limit。"""
-    module = _load_module()
-
-    result = await module.validate_loki_query('{app="api"}', None, None, None)
+    result = await query_guard.validate_logql('{app="api"}', None, None, None)
 
     assert result["allowed"] is True
     assert result["limit"] == 200
 
+
+
+@pytest.mark.asyncio
+async def test_attested_promql_preserves_all_fractional_digits() -> None:
+    start = '2026-11-02T00:00:00.1234567890123456789Z'
+    end = '2026-11-02T00:01:00.1234567890123456789Z'
+    result = await query_guard.validate_promql(' up ', start, end, exact=True)
+    assert result['allowed'] and result['start'] == start and result['end'] == end
+    ordinary = await query_guard.validate_promql('up', start, end)
+    assert ordinary['start'] == '2026-11-02T00:00:00Z'
+    for invalid in (None, '2026-11-02T00:00:00.100Z', '2026-11-02T08:00:00+08:00'):
+        with pytest.raises(ValueError):
+            await query_guard.validate_promql('up', invalid, end, exact=True)
+
+
+def test_attested_logql_preserves_nanoseconds_and_rejects_inexact_window():
+    import asyncio
+    start, end = '2026-11-02T00:00:00.123456789Z', '2026-11-02T00:01:00.123456789Z'
+    def check(query='{app="api"}', left=start, right=end, limit=31):
+        return asyncio.run(query_guard.validate_logql(query, left, right, limit, exact=True))
+    result = check()
+    assert result['allowed'] and result['start'] == start and result['end'] == end and result['limit'] == 31
+    for query in ('', '{job=~".+"}', '{job=~".*"}'):
+        assert not check(query=query)['allowed']
+    for invalid in (None, 'now', start.replace('789Z', '7891Z'), start.replace('Z', '+00:00'),
+                    '2026-11-02T00:00:00.100Z', end):
+        assert not check(left=invalid)['allowed']
+    for limit in (None, 0, -1, True, '31'):
+        assert not check(limit=limit)['allowed']
+    ordinary = asyncio.run(query_guard.validate_logql('{app="api"}', start, end, 31))
+    assert ordinary['start'] == '2026-11-02T00:00:00Z'

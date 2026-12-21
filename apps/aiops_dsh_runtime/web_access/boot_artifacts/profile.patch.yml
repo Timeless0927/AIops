@@ -1,0 +1,18 @@
+# Only aiops-web: consume the profile-local official Web runtime and built dist.
+- id: web-runtime
+  disabled: true
+- insert:
+    - id: web-runtime-npm
+      name: './node_modules/@deepseek-ai/dsh-web-app/lib/index.js'
+      inject: []
+      config: {openBrowser: false, printUrl: false, surfaceContext: false}
+    - id: aiops-web-boot
+      name: './node_modules/@aiops/dsh-web-boot/index.mjs'
+    - id: aiops-scoped-connection
+      name: './node_modules/@aiops/dsh-scoped-connection/index.mjs'
+    - id: aiops-trajectory-view
+      name: './node_modules/@aiops/dsh-trajectory-view/index.mjs'
+    - id: aiops-input-status
+      name: './node_modules/@aiops/dsh-input-status/index.mjs'
+    - id: aiops-attachments
+      name: './node_modules/@aiops/dsh-attachments/index.mjs'

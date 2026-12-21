@@ -1,0 +1,12 @@
+{
+  "name": "@aiops/dsh-scoped-connection",
+  "version": "0.0.1",
+  "type": "module",
+  "exports": {".": "./index.mjs", "./client": "./client.js"},
+  "dsh": {"client": {
+    "platform": "web",
+    "immediately": true,
+    "external": ["@deepseek-ai/dsh-client-connection/client", "@deepseek-ai/dsh-api-gateway/client", "@deepseek-ai/dsh-typert-registry/client"],
+    "inject": ["@deepseek-ai/dsh-api-session-controller", "@deepseek-ai/dsh-api-remotes", "@deepseek-ai/dsh-client-modules"]
+  }}
+}

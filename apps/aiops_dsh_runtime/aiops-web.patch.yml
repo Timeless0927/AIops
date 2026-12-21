@@ -1,0 +1,130 @@
+# Fixed rc2 same-Host SDK/Web assembly. No browser admission is installed in M1.
+- id: web-startup
+  disabled: true
+- id: webserver
+  name: '@deepseek-ai/dsh-host-webserver'
+  inject: []
+  config:
+    host: 127.0.0.1
+    port: 0
+    compression: gzip
+    compressionLevel: 1
+    compressionThresholdBytes: 1024
+- id: web-runtime
+  name: '@deepseek-ai/dsh-web-app'
+  inject: []
+  config: {openBrowser: false, printUrl: false, surfaceContext: false}
+- id: connection
+  name: '@deepseek-ai/dsh-client-connection'
+  inject: []
+  config: {trustedHosts: [dsh-host.internal]}
+- id: session-controller
+  name: '@deepseek-ai/dsh-api-session-controller'
+- id: typert-gateway
+  name: '@deepseek-ai/dsh-api-gateway'
+- id: session-persistence-jsonl
+  disabled: true
+- id: session-query-sqlite
+  disabled: true
+- insert:
+    - id: sessions
+      name: '@deepseek-ai/dsh-session-persistence-jsonl'
+      config:
+        root: !!js dshHomePath('sessions')
+        compression: none
+    - id: sdk-app-startup
+      name: '@deepseek-ai/dsh-sdk-app'
+      config: {profile: aiops-web}
+    - id: sdk-jsonrpc-server
+      name: './node_modules/@deepseek-ai/dsh-sdk-jsonrpc-server/lib/index.js'
+      inject: [sdkAppStartup, loader]
+      config: {maxTokensAsSuccess: false}
+- id: workspace-controller
+  disabled: true
+- insert:
+    - id: workspace-controller-npm
+      name: './node_modules/@deepseek-ai/dsh-api-workspace-controller/lib/index.js'
+      config:
+        documentsDirectory: !!js dshHomePath('documents')
+# Keep fileUploads/settings read services for original client dependencies;
+# patched Connection rejects HTTP without an explicit external admission hook.
+- id: hmr
+  disabled: true
+- id: client-hmr
+  disabled: true
+- id: harness-dev-context
+  disabled: true
+- id: session-title-llm
+  disabled: true
+- id: plugin-manager
+  disabled: true
+- id: account-controller
+  disabled: true
+- id: terminal-controller
+  disabled: true
+- id: workspace-files
+  disabled: true
+- id: job-controller
+  disabled: true
+- id: llm-pi-ai
+  disabled: true
+- id: llm-deepseek
+  disabled: true
+- id: llm-deepseek-account
+  disabled: true
+- id: bash-sandbox
+  disabled: true
+- id: permission
+  disabled: true
+- id: ptc-runtime
+  disabled: true
+- id: open-in-app
+  disabled: true
+- id: ui-open-in-app
+  disabled: true
+- id: office-to-pdf
+  disabled: true
+- id: ui-deliverables
+  disabled: true
+- id: workspace-changes
+  disabled: true
+- id: schedule
+  disabled: true
+- id: ui-sidebar-terminal
+  disabled: true
+- id: ui-sidebar-files
+  disabled: true
+- id: ui-sidebar-browser
+  disabled: true
+- id: ui-settings-plugins
+  disabled: true
+- id: ui-plugin-manager
+  disabled: true
+- id: ui-settings-shell
+  disabled: true
+- id: ui-settings-account
+  disabled: true
+- id: ui-settings-models
+  disabled: true
+- id: ui-model-selection
+  disabled: true
+- id: ui-jobs
+  disabled: true
+- id: ui-schedule
+  disabled: true
+- id: ui-permission
+  disabled: true
+- id: ui-agent-preset
+  disabled: true
+- id: ui-approval
+  disabled: true
+- id: cordis-client-runner
+  disabled: true
+- id: ui-cordis
+  disabled: true
+- id: ui-commands
+  disabled: true
+- id: ui-skill
+  disabled: true
+- id: ui-settings-general
+  disabled: true

@@ -1,0 +1,18 @@
+{
+  "dependencies": {
+    "esbuild": "0.28.2",
+    "immer": "10.2.0",
+    "lightningcss": "1.33.0",
+    "oxc-resolver": "11.20.0",
+    "publint": "0.3.24",
+    "react": "18.3.1",
+    "tsdown": "0.22.2",
+    "tsx": "4.23.13",
+    "typescript": "6.0.3",
+    "vite": "8.2.2",
+    "vite-tsconfig-paths": "6.1.1",
+    "vitest": "4.1.11",
+    "zod": "4.4.3",
+    "zustand": "4.5.7"
+  }
+}

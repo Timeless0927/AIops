@@ -6,7 +6,8 @@ from pathlib import Path
 from typing import Any
 
 from aiops.contracts import ErrorCode, EvidenceRef, ToolEnvelope, ToolError
-from toolsets.topology_store import get_service_topology as _get_service_topology
+
+from .store import TopologyStore
 
 
 TOOL_NAME = "get_service_topology"
@@ -15,17 +16,6 @@ TOOL_NAME = "get_service_topology"
 def tool_name() -> str:
     """Return the V1 Topology MCP tool name."""
     return TOOL_NAME
-
-
-def empty_response(request_id: str, correlation_id: str | None = None) -> ToolEnvelope:
-    """Build a placeholder response envelope for contract-level tests."""
-    return ToolEnvelope(
-        request_id=request_id,
-        correlation_id=correlation_id,
-        tool_name=TOOL_NAME,
-        status="partial",
-        summary="Topology MCP facade is not implemented yet",
-    )
 
 
 def get_service_topology(args: dict[str, Any], *, db_path: Path | None = None) -> ToolEnvelope:
@@ -68,7 +58,8 @@ def get_service_topology(args: dict[str, Any], *, db_path: Path | None = None) -
             ),
         )
 
-    topology = _get_service_topology(cluster_id, namespace, service, db_path=db_path)
+    with TopologyStore(db_path) as store:
+        topology = store.read(cluster_id, namespace, service)
     service_info = topology.get("service", {})
     found = bool(service_info.get("found"))
     status = "succeeded" if found else "partial"
@@ -93,7 +84,7 @@ def get_service_topology(args: dict[str, Any], *, db_path: Path | None = None) -
         errors = (
             ToolError(
                 code=ErrorCode.SERVICE_NOT_FOUND,
-                message="service topology not found",
+                message="未找到 Service Topology",
                 details={"warnings": list(warnings)},
             ),
         )
@@ -103,7 +94,7 @@ def get_service_topology(args: dict[str, Any], *, db_path: Path | None = None) -
         correlation_id=correlation_id,
         tool_name=TOOL_NAME,
         status=status,
-        summary=f"Topology get_service_topology {'found' if found else 'did not find'} {identity}",
+        summary=f"Topology get_service_topology {'找到' if found else '未找到'} {identity}",
         data=topology,
         evidence_refs=evidence_refs,
         audit={

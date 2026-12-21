@@ -1,24 +1,23 @@
-# AIOps 文档入口
+# AIOps 开发与部署
 
-最后对齐日期：2026-06-17
+AIOps 汇集 Kubernetes 告警、调查证据和变更审批。浏览器经 Gateway 访问服务，集群内的 Connector 只执行已授权的命令。
 
-本目录只保留当前 AIOps 架构下仍应进入 GitHub 留档的长期文档。Multica issue 仍是任务状态、验收结论、阻塞项、PR、commit 和剩余风险的事实源；仓库文档只记录稳定架构、契约、图示和操作指南。
+## 开发入口
 
-## 当前文档
+- [领域术语](../CONTEXT.md)、[架构概览](architecture-overview.md)和[组件与数据流](current-architecture.md)
+- [Gateway API](../api/openapi/gateway-v1.json)、[Console 开发](../apps/aiops_console_web/README.md)和[DSH Runtime](../apps/aiops_dsh_runtime/README.md)
+- [用户手册](user-guide.md)、[Kubernetes 部署](../deploy/k8s/README.md)和[DSH 关闭态安装](../deploy/dsh/README.md)
 
-| 文档 | 用途 |
-| --- | --- |
-| [当前架构](current-architecture.md) | 最新系统边界、服务职责、关键流程和路线图状态。 |
-| [架构图集](architecture-diagrams.md) | 从 AIO-73、AIO-87、AIO-80、AIO-86、AIO-95 和当前代码中整理出的 Mermaid 图。 |
-| [Issue 设计归档](issue-design-archive.md) | 从历史 issue 中沉淀出的稳定产品和架构决策。 |
-| [Console V1 契约](aiops-console-v1-contract.md) | AIO-87 输出的 Gateway-only Console 信息架构和 API 交接契约。 |
-| [Notification Center 与 Feishu](notification-center-feishu.md) | Gateway-owned Notification Center 与 Feishu notification-only 契约。 |
-| [V1 功能测试矩阵](v1-functional-test-matrix.md) | 当前 split read-only diagnosis 链路的回归和 smoke 覆盖。 |
-| [用户手册](user-guide.md) | 当前部署、验证和操作边界的快速指南。 |
-| [ADR-0002](adr/0002-v1-repository-boundaries.md) | apps、contracts、legacy compatibility 的仓库边界决策。 |
+## 镜像验证与发布
 
-## 已删除的过期文档
+开发分支 push 不构建镜像。草稿 PR 跳过构建，转为正式评审后运行服务镜像检查，Console 按相关路径运行检查。PR 不登录镜像仓库。合入 `main` 后服务镜像自动发布，Console 仍支持按路径自动构建和手动触发。生产部署需要独立审批。
 
-旧 `00-PDD` 到 `05-TDD`、`CHANGE-REQUESTS`、`TODD`、`development-progress`、`hermes-sre-agent-*`、`feishu-sre-agent-*`、`ADR-0001` 和 `docs/superpowers/*` 描述的是更早的 Feishu 原生审批和 all-in-one Hermes/Feishu SRE Agent 路线。该路线与当前 AIO-73 架构冲突：Gateway/control-plane 拥有 approval 状态，Feishu 仅 notification-only，split services 通过 Gateway、Connector、MCP 和共享契约协作。
+从仓库根目录，在装有 pytest 和 PyYAML 的 Python 3.11 环境里运行以下检查。它们只验证工作流和本地发布脚本，不会发布镜像。
 
-历史执行证据仍保留在 Multica issue 和 Git 历史中。除非新的 issue 明确改变架构，不要把已删除文档重新作为当前事实源引入。
+```sh
+python3.11 -m pytest -q tests/test_docker_image_workflow.py tests/test_console_delivery.py tests/test_release_local_images.py
+```
+
+## 验收边界
+
+DSH Web 的离线制品验证与实际浏览器验收分开进行。图片附件仍需验证正常投递、投递凭证缺失时的展示限制，以及刷新不重复发送。部署前请在目标环境验证存储、网络策略、配置和恢复流程。

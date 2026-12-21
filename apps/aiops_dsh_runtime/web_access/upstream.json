@@ -1,0 +1,9 @@
+{
+  "package": "@deepseek-ai/dsh-client-connection",
+  "version": "0.2.1-rc.2",
+  "lib_sha256": "0ebcca7583e082716f79b0b55bc1749d48269cc8db2989b043b321b57abd3684",
+  "patched_sha256": "626d868f82e7050b9dad85f3091dc418dcdd1ec370acdc5bcc62b6cceb870e8f",
+  "tarball_sha256": "91160ce92e92026ef91c8c7b88f7f4083601bab7086188acfb79c91111bffe99",
+  "tarball_integrity": "sha512-CcbFL0H7GwYxXwd2sENXYVRR98p8URDM4sPAosXmnRAIIjFhT/t4f88X+U6R+b/XHtniojoNsVfh7SQnGZkprw==",
+  "source_commit": "332895e"
+}

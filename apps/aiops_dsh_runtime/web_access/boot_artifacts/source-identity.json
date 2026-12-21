@@ -1,0 +1,14 @@
+{
+  "apps/aiops_dsh_runtime/README.md": "f9912545d38a68c0831a545e2ba4fcc3c93198d5d749554602796b34391b1bcb",
+  "apps/aiops_dsh_runtime/web-packages.lock.json": "87fa45e9d3caa20a4acaefd085b594ed2479ec9f0b72474ee7167f695ebf565d",
+  "apps/aiops_dsh_runtime/web_access/boot_artifacts/artifact.client.spec.ts": "8e75f8614edc4558314222641970c2a3fd893086b55974c781424b1574ccbd7b",
+  "apps/aiops_dsh_runtime/web_access/boot_artifacts/build-frontend.mjs": "ecf92c2b6d5ead0c6df61e42daaa1d3c44580c90ec8f95fbb7f99ab6792ba17a",
+  "apps/aiops_dsh_runtime/web_access/boot_artifacts/build-web.mjs": "0e0b9aa4f4a6173ae5575273011e309231d67840d90ddc771e17c306900a716c",
+  "apps/aiops_dsh_runtime/web_access/boot_artifacts/make-release.py": "788e929f496d1286ce71b511d30165386d50536ef1647df7e87a7dbd1b62a6dd",
+  "apps/aiops_dsh_runtime/web_access/boot_artifacts/profile-entry/index.mjs": "dd5fd148809d1274c2f75835bb0d908cf91425c3d28f5a30a59a9609c095ab1b",
+  "apps/aiops_dsh_runtime/web_access/boot_artifacts/profile.patch.yml": "6f6eee7bc4b2873dca51e3e3c0722f1f79b8e1ca68e1ff2d21471b367d389f5d",
+  "apps/aiops_dsh_runtime/web_access/boot_artifacts/vitest.artifact.config.mjs": "d5e96bde89bb7fd4791374f03240ac8a7093afd9a1421851941986686e6e5fa2",
+  "apps/aiops_dsh_runtime/web_profile.py": "9b3117e8d2749a0830e7fcc000c9bfcaa1a2df1a4131c349900b88c847bc9c78",
+  "tests/test_dsh_web_boot_profile.py": "fa3d8b26524177fb9d24d578451795339ce71c0c98951a76c537dd44d23c40f0",
+  "tests/test_dsh_web_profile.py": "47e28b32350f2eb09383f751d1dc2e62354be87419fbecb83ad23de075594788"
+}

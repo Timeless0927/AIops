@@ -1,0 +1,137 @@
+# Opt-in offline image candidate; admission and deployment remain unverified.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: aiops-system
+resources:
+  - ../../pilot
+  - ../../../dsh
+# Local export names; these repositories have not been published.
+# Import each exact digest and establish its full name in the node CRI store first.
+images:
+  - name: aiops-dsh-runtime
+    newName: docker.io/library/d-linux-proxy
+    digest: sha256:1fa5ef9c0d24c0e2a9cfeb9e2597cefcf7b17b8df63ebf86f2610a1f295735eb
+  - name: registry.cn-hangzhou.aliyuncs.com/timelessmao/aiops-gateway
+    newName: docker.io/library/aiops-gateway-local
+    digest: sha256:76e2fc8e160f4e4c2f50bf20d18729a35a016b512fb987d8168d04c509c0240d
+  - name: registry.cn-hangzhou.aliyuncs.com/timelessmao/aiops-console
+    newName: docker.io/library/aiops-console-local
+    digest: sha256:43653156b244aebd7f3013b85fb77c1e1c8243520cf718fbdff9f925e39bd6a2
+  - name: registry.cn-hangzhou.aliyuncs.com/timelessmao/aiops-connectors
+    newName: docker.io/library/aiops-connectors-local
+    digest: sha256:f8d4321813cf355e88213eba83cde0f181d1881617c592a6253efa7f49e57a08
+  - name: registry.cn-hangzhou.aliyuncs.com/timelessmao/aiops-notification
+    newName: docker.io/library/aiops-notification-local
+    digest: sha256:370e4d498d99a5390dc9a1459c408d7503b203bf3c092df87a9664962f7a0fd8
+  - name: registry.cn-hangzhou.aliyuncs.com/timelessmao/aiops-mcp-prometheus
+    newName: docker.io/library/aiops-mcp-prometheus-local
+    digest: sha256:bf2c70b6b7e0087db71ac85e7a8554a85232fa83c3fe16c700041659ef81abda
+  - name: registry.cn-hangzhou.aliyuncs.com/timelessmao/aiops-mcp-loki
+    newName: docker.io/library/aiops-mcp-loki-local
+    digest: sha256:cdbf853305ae6a95d8281b75f7b59d2356f7954176e88f5c582c2ce647deabbc
+  - name: registry.cn-hangzhou.aliyuncs.com/timelessmao/aiops-mcp-topology
+    newName: docker.io/library/aiops-mcp-topology-local
+    digest: sha256:4a196d4cf2e71dcb497d80cce3837901f9cb9154f2b2ef745f322a02a77c1dc7
+patches:
+  - target:
+      kind: Deployment
+      name: aiops-(dsh-runtime|gateway|console|connector|notification|mcp-prometheus|mcp-loki|mcp-topology)
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: Never
+  - target:
+      kind: Deployment
+      name: aiops-loki
+    patch: |-
+      - op: test
+        path: /spec/template/spec/containers/1/name
+        value: storage-metrics
+      - op: replace
+        path: /spec/template/spec/containers/1/imagePullPolicy
+        value: Never
+  - target:
+      kind: Job
+      name: aiops-bootstrap
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: Never
+  - target:
+      kind: Deployment
+      name: aiops-gateway
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: aiops-gateway
+      spec:
+        template:
+          spec:
+            containers:
+              - name: gateway
+                env:
+                  - name: AIOPS_DSH_RUNTIME_URL
+                    value: https://aiops-dsh-runtime:8086
+                  - name: AIOPS_DSH_KEY_ID
+                    value: dsh-gateway-1
+                  - name: AIOPS_DSH_SIGNING_KEY_PATH
+                    value: /dsh-runtime-identity/signing-key.pem
+                  - name: AIOPS_DSH_CA_PATH
+                    value: /dsh-runtime-ca/ca.crt
+                  - name: AIOPS_DSH_PROFILE_MANIFEST_PATH
+                    value: /dsh-runtime-profile/gateway-profile.json
+                  - name: AIOPS_DSH_TOOL_PROXY_ENABLED
+                    value: "false"
+                volumeMounts:
+                  - name: dsh-runtime-identity
+                    mountPath: /dsh-runtime-identity
+                    readOnly: true
+                  - name: dsh-runtime-ca
+                    mountPath: /dsh-runtime-ca
+                    readOnly: true
+                  - name: dsh-runtime-profile
+                    mountPath: /dsh-runtime-profile
+                    readOnly: true
+            volumes:
+              - name: dsh-runtime-identity
+                secret:
+                  secretName: aiops-gateway-dsh-signing
+                  optional: false
+                  defaultMode: 0440
+                  items:
+                    - key: signing-key.pem
+                      path: signing-key.pem
+              - name: dsh-runtime-ca
+                configMap:
+                  name: aiops-dsh-runtime-ca
+                  optional: false
+                  defaultMode: 0444
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+              - name: dsh-runtime-profile
+                configMap:
+                  name: aiops-dsh-profile
+                  optional: false
+                  defaultMode: 0444
+                  items:
+                    - key: gateway-profile.json
+                      path: gateway-profile.json
+  - target:
+      kind: NetworkPolicy
+      name: aiops-dsh-runtime
+    patch: |-
+      - op: replace
+        path: /spec/egress
+        value:
+          - to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: kube-system
+                podSelector:
+                  matchLabels:
+                    k8s-app: kube-dns
+            ports:
+              - {protocol: UDP, port: 53}
+              - {protocol: TCP, port: 53}

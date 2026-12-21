@@ -1,0 +1,104 @@
+# 运维故障注入，不是平台修复动作。只允许全新 Job create 一次，禁止 apply/recreate。
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: r4-demo-inject
+  namespace: aiops-r4-demo
+spec:
+  completions: 1
+  parallelism: 1
+  activeDeadlineSeconds: 60
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: r4-demo-inject
+        app.kubernetes.io/part-of: aiops-r4-demo
+    spec:
+      serviceAccountName: verification-api
+      automountServiceAccountToken: false
+      # 使用 kubelet 注入的数字 Service IP，无 DNS、代理或外部访问。
+      enableServiceLinks: true
+      restartPolicy: Never
+      terminationGracePeriodSeconds: 2
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: inject
+          image: registry.cn-hangzhou.aliyuncs.com/timelessmao/aiops-verification@sha256:8807dae0c68c91fd1d37f2b80fb550e5bf287cc186b94940032f2b99a21bfdb0
+          imagePullPolicy: IfNotPresent
+          command: [python3, -I, -S, -B, -c]
+          args:
+            - |
+              import http.client
+              import ipaddress
+              import json
+              import os
+              import re
+
+              host = str(ipaddress.ip_address(os.environ["VERIFICATION_API_SERVICE_HOST"]))
+              run_id = os.environ.get("RUN_ID") or os.environ["RUN_ID_LEGACY"]
+              if not re.fullmatch(r"[a-z0-9](?:[-a-z0-9]{0,62}[a-z0-9])?", run_id):
+                  raise SystemExit("invalid Job controller UID; stop")
+
+              def request(port, method, path, body=None):
+                  headers = {"Content-Type": "application/json"} if body else {}
+                  connection = http.client.HTTPConnection(host, port, timeout=3)
+                  try:
+                      connection.request(method, path, body=body, headers=headers)
+                      with connection.getresponse() as response:
+                          data = response.read(1025)
+                          if len(data) > 1024:
+                              raise RuntimeError("response too large; stop")
+                          return response.status, data
+                  finally:
+                      connection.close()
+
+              def metric(active):
+                  status, body = request(9090, "GET", "/metrics")
+                  lines = [line for line in body.decode().splitlines()
+                           if line.startswith("aiops_verification_fault_active{")]
+                  if status != 200 or len(lines) != 1 or not lines[0].endswith(f" {active}"):
+                      raise RuntimeError("unexpected fault metric; stop")
+
+              if request(8080, "GET", "/livez") != (200, b"live\n"):
+                  raise SystemExit("not live; no injection")
+              if request(8080, "GET", "/readyz") != (200, b"ready\n"):
+                  raise SystemExit("not baseline ready; no injection")
+              metric(0)
+              print(json.dumps({"event": "r4_demo_baseline", "run_id": run_id}), flush=True)
+              # 单次 POST，无循环、重试、重定向或代理；异常可能发生在生效后，必须停。
+              print(json.dumps({"event": "r4_demo_injection_attempt", "run_id": run_id}), flush=True)
+              status, body = request(8081, "POST", "/trigger",
+                                     json.dumps({"run_id": run_id}).encode())
+              if status != 200 or json.loads(body) != {"run_id": run_id, "outcome": "activated"}:
+                  raise SystemExit("injection not confirmed; stop, do not replay")
+              if request(8080, "GET", "/readyz") != (503, b"fault_active\n"):
+                  raise SystemExit("fault not observed; stop, do not replay")
+              metric(1)
+              print(json.dumps({"event": "r4_demo_fault_observed", "run_id": run_id}), flush=True)
+          env:
+            - name: RUN_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.labels['batch.kubernetes.io/controller-uid']
+            - name: RUN_ID_LEGACY
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.labels['controller-uid']
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]

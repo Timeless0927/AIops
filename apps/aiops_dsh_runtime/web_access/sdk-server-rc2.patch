@@ -1,0 +1,70 @@
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -60,6 +60,7 @@
+ 	shutdownTask;
+ 	shuttingDown = false;
+ 	initialized = false;
++	runtimeEpoch = process.env.AIOPS_DSH_RUNTIME_EPOCH;
+ 	constructor(ctx, transport, options = {}) {
+ 		this.ctx = ctx;
+ 		this.transport = transport;
+@@ -151,14 +152,19 @@
+ 	* @returns the durable message identity.
+ 	*/
+ 	async prompt(params) {
++		if (params.requestId !== void 0 && (typeof params.requestId !== "string" || !params.requestId.trim() || params.requestId.length > 200)) throw new TypeError("invalid prompt requestId");
+ 		if (!this.initialized) throw new Error("SDK server is not initialized");
+ 		const rec = await this.getOrCreateSession(params.sessionId);
+ 		this.assertLiveAgent(rec, params.sessionId);
++		const prior = this.promptMessage(rec.handle.agent, params.requestId);
++		if (prior !== void 0) return { messageId: prior.id };
+ 		const content = await durablePromptContent(this.ctx, params.contentBlocks);
+ 		this.assertLiveAgent(rec, params.sessionId);
++		const admitted = this.promptMessage(rec.handle.agent, params.requestId);
++		if (admitted !== void 0) return { messageId: admitted.id };
+ 		const message = createUserMessage({
+ 			content,
+-			source: { kind: "user" }
++			source: { kind: "user", ...(params.requestId === void 0 ? {} : { rpcId: params.requestId }) }
+ 		});
+ 		rec.handle.agent.followup(message);
+ 		return { messageId: message.id };
+@@ -170,6 +176,29 @@
+ 	* @param params - persisted session identity in the configured persistence store.
+ 	* @returns an empty result after the Agent is ready for prompts.
+ 	*/
++	promptMessage(agent, requestId) {
++		if (requestId === void 0) return;
++		const matches = message => message.source.kind === "user" && message.source.rpcId === requestId;
++		return agent.inbox.nextTurn.find(matches) ?? agent.inbox.nextStep.find(matches)
++			?? agent.session.snapshotEvents().flatMap(event => event.type === "user/message" ? [event.data]
++				: event.type === "agent/inbox/spliced" ? event.data.inserted ?? [] : []).find(matches);
++	}
++	cancel(params) {
++		if (!this.initialized || this.shuttingDown) throw new Error("SDK server is unavailable");
++		if (typeof params?.sessionId !== "string" || !params.sessionId.trim() || params.sessionId.length > 200
++			|| typeof params.runtime_epoch !== "string" || !params.runtime_epoch.trim() || params.runtime_epoch.length > 200
++			|| !Number.isSafeInteger(params.turn) || params.turn < 0) throw new TypeError("invalid session/cancel target");
++		if (!this.runtimeEpoch || params.runtime_epoch !== this.runtimeEpoch) return { cancelled: false, reason: "stale" };
++		const agent = this.ctx.agents.get(params.sessionId);
++		if (agent === void 0 || agent.status !== "running") return { cancelled: false, reason: "idle" };
++		const events = agent.session.snapshotEvents();
++		const start = events.findLast(event => event.type === "turn/start");
++		const end = events.findLast(event => event.type === "turn/end");
++		if (start === void 0 || (end !== void 0 && end.seq > start.seq)) return { cancelled: false, reason: "idle" };
++		if (params.turn !== start.seq) return { cancelled: false, reason: "stale" };
++		agent.cancel({ kind: "user" }, { keepInbox: true });
++		return { cancelled: true };
++	}
+ 	async resume(params) {
+ 		if (!this.initialized) throw new Error("SDK server is not initialized");
+ 		if (this.shuttingDown) throw new Error("SDK server is shutting down");
+@@ -276,6 +305,8 @@
+ 		switch (method) {
+ 			case "initialize": return this.initialize(params);
+ 			case "session/prompt": return this.prompt(params);
++			case "session/cancel":
++				return this.cancel(params);
+ 			case "session/resume": {
+ 				const sessionId = params?.sessionId;
+ 				if (typeof sessionId !== "string" || sessionId.length === 0) throw new TypeError("session/resume requires a non-empty sessionId string");

@@ -1,0 +1,198 @@
+# 独立 R4 Demo；只复用 verification/base 的应用镜像与既有网络模式。
+# 不属于产品总装；先取得 README.md 中的具名安装授权并创建 namespace.yaml。
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: r4-demo-ceiling
+  namespace: aiops-r4-demo
+spec:
+  hard:
+    pods: "3"
+    count/deployments.apps: "1"
+    count/jobs.batch: "1"
+    persistentvolumeclaims: "0"
+    requests.cpu: 150m
+    requests.memory: 192Mi
+    limits.cpu: 600m
+    limits.memory: 384Mi
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: verification-api
+  namespace: aiops-r4-demo
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: verification-api
+  namespace: aiops-r4-demo
+  labels:
+    app.kubernetes.io/name: verification-api
+    app.kubernetes.io/part-of: aiops-r4-demo
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  progressDeadlineSeconds: 180
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: verification-api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: verification-api
+        app.kubernetes.io/part-of: aiops-r4-demo
+        aiops.dev/verification-deployment: verification-api
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: /metrics
+        prometheus.io/port: "9090"
+    spec:
+      serviceAccountName: verification-api
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 5
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: verification-api
+          image: registry.cn-hangzhou.aliyuncs.com/timelessmao/aiops-verification@sha256:8807dae0c68c91fd1d37f2b80fb550e5bf287cc186b94940032f2b99a21bfdb0
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: AIOPS_VERIFICATION_RUN_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.annotations['aiops.dev/verification-run-id']
+          ports:
+            - name: live-ready
+              containerPort: 8080
+            - name: trigger
+              containerPort: 8081
+            - name: metrics
+              containerPort: 9090
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: live-ready
+            initialDelaySeconds: 2
+            periodSeconds: 3
+            timeoutSeconds: 1
+            failureThreshold: 2
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: live-ready
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 1
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: verification-api
+  namespace: aiops-r4-demo
+spec:
+  type: ClusterIP
+  # 故障后仍须让具名注入 Job 读到 503/metrics，不能依赖 ready endpoints。
+  publishNotReadyAddresses: true
+  selector:
+    app.kubernetes.io/name: verification-api
+  ports:
+    - name: live-ready
+      port: 8080
+      targetPort: live-ready
+    - name: trigger
+      port: 8081
+      targetPort: trigger
+    - name: metrics
+      port: 9090
+      targetPort: metrics
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: r4-demo-default-deny
+  namespace: aiops-r4-demo
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: r4-demo-api-ingress
+  namespace: aiops-r4-demo
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: verification-api
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: r4-demo-inject
+      ports:
+        - protocol: TCP
+          port: 8080
+        - protocol: TCP
+          port: 8081
+        - protocol: TCP
+          port: 9090
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: aiops-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: aiops-prometheus
+      ports:
+        - protocol: TCP
+          port: 9090
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: r4-demo-inject-egress
+  namespace: aiops-r4-demo
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: r4-demo-inject
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: verification-api
+      ports:
+        - protocol: TCP
+          port: 8080
+        - protocol: TCP
+          port: 8081
+        - protocol: TCP
+          port: 9090

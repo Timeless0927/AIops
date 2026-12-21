@@ -1,0 +1,11 @@
+annotated-types==0.8.0
+deepseek-harness-runtime-bin==0.2.1rc2
+deepseek-harness-sdk==0.2.1rc2
+pydantic==2.14.1
+pydantic-core==2.50.1
+typing-extensions==4.16.0
+typing-inspection==0.4.4
+cryptography==45.0.7
+cffi==2.1.1
+pycparser==3.12
+PyYAML==6.0.3

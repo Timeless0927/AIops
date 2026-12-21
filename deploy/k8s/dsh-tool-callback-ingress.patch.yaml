@@ -1,0 +1,11 @@
+# JSON6902 patch targeting NetworkPolicy/aiops-gateway-internal from pilot/.
+# Append to the existing 8080 policy, preserving all its current rules.
+- op: add
+  path: /spec/ingress/-
+  value:
+    from:
+      - podSelector:
+          matchLabels:
+            app.kubernetes.io/name: aiops-dsh-runtime
+    ports:
+      - {protocol: TCP, port: 8443}

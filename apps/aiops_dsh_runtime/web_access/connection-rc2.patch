@@ -1,0 +1,67 @@
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -85,6 +85,10 @@
+ 		signal: abort.signal,
+ 		duplex: "half"
+ 	});
++	if (peer.principal.kind !== "owner" && bodyMode === "buffered" &&
++		createHash("sha256").update(Buffer.from(await request.clone().arrayBuffer())).digest("hex") !== headers["x-aiops-body-sha256"]) {
++		res.writeHead(401); res.end("unauthorized"); return;
++	}
+ 	const response = await apiHandler.fetch(request, peer);
+ 	const requestUnread = bodyMode === "streaming" && !req.readableEnded;
+ 	const responseHeaders = Object.fromEntries(response.headers.entries());
+@@ -739,14 +743,12 @@
+ 		return "rejection" in admission ? admission.rejection : void 0;
+ 	}
+ 	/** Browser requests share an owner Peer; API HTTP does not depend on an attached socket. */
++	setExternalAdmission(admit) { this.externalAdmission = admit; }
+ 	admit(request) {
+ 		if (!this.isTrusted(request)) return { rejection: 403 };
+ 		if (this.disposed) return { rejection: 401 };
+-		const secure = this.owner.get("webServer")?.protocol === "https:";
+-		if (this.browserAuth.isAuthenticated(request, secure)) return { peer: this.browserPeer };
+-		const id = this.browserAuth.authenticateApi(request, secure);
+-		const record = id === void 0 ? void 0 : this.peers.get(id);
+-		return record === void 0 ? { rejection: 401 } : { peer: record.peer };
++		return this.externalAdmission?.(request) ?? { rejection: 401 };
++
+ 	}
+ 	/** Create one in-process Peer owned by the Context that read this service. */
+ 	createPeer(options) {
+@@ -757,10 +759,7 @@
+ 		const admission = this.admit(request);
+ 		if ("rejection" in admission) return admission;
+ 		const record = this.peers.get(admission.peer.id);
+-		if (record === void 0) return {
+-			...admission,
+-			release: () => Promise.resolve()
+-		};
++		if (record === void 0) return { ...admission, release: () => admission.peer.dispose() };
+ 		if (record.ownsSocket) return { rejection: 409 };
+ 		record.ownsSocket = true;
+ 		let released;
+@@ -795,18 +794,16 @@
+ 	* @param response - response owned to completion.
+ 	*/
+ 	authorizeConnect(request, response) {
+-		if (!this.isTrusted(request) || this.disposed) {
+-			response.writeHead(this.disposed ? 401 : 403);
+-			response.end(this.disposed ? "unauthorized" : "forbidden");
+-			return;
+-		}
+-		this.browserAuth.authorizeConnect(request, response, this.owner.get("webServer")?.protocol === "https:", (interactions) => this.publishPeer(interactions));
++		response.writeHead(401); response.end("unauthorized"); return;
++
+ 	}
+ 	/**
+ 	* Authenticate an index request; native TLS listeners mint Secure cookies.
+ 	*/
+ 	authorizeIndex(request, response) {
+-		return this.browserAuth.authorizeIndex(request, response, this.ctx.get("webServer")?.protocol === "https:");
++		const rejection = this.requestRejection(request);
++		if (rejection !== void 0) { response.writeHead(rejection); response.end("unauthorized"); return false; }
++		return true;
+ 	}
+ 	/** Add this process's launch token to the clean application URL. */
+ 	authenticatedUrl(baseUrl) {

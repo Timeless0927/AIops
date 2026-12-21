@@ -1,0 +1,150 @@
+{
+  "tool_id": "query_logs",
+  "version": 2,
+  "provider_kind": "mcp",
+  "provider_ref": {
+    "capability": "query_logs",
+    "capability_version": "loki-query-v1"
+  },
+  "input_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [],
+    "properties": {
+      "window": {
+        "enum": [
+          "5m",
+          "15m",
+          "30m",
+          "1h"
+        ],
+        "default": "15m",
+        "type": "string"
+      },
+      "end": {
+        "type": "string",
+        "description": "可选 RFC3339 绝对时间（时区必填）；省略使用 Gateway 时钟。不得晚于当前时间或早于7天前；不接受 now。"
+      },
+      "pod_name": {
+        "type": "string",
+        "description": "参数必须满足 {\"minLength\":1,\"maxLength\":253,\"pattern\":\"^[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?(?:\\\\.[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?)*(?![\\\\s\\\\S])\"}"
+      },
+      "container": {
+        "type": "string",
+        "description": "参数必须满足 {\"minLength\":1,\"maxLength\":63,\"pattern\":\"^[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?(?![\\\\s\\\\S])\"}"
+      },
+      "contains": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "参数必须满足 {\"maxItems\":3,\"items\":{\"minLength\":1,\"maxLength\":128,\"pattern\":\"^[^\\\\x00-\\\\x1f\\\\x7f]*(?![\\\\s\\\\S])\"}}"
+      },
+      "exclude": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "参数必须满足 {\"maxItems\":3,\"items\":{\"minLength\":1,\"maxLength\":128,\"pattern\":\"^[^\\\\x00-\\\\x1f\\\\x7f]*(?![\\\\s\\\\S])\"}}"
+      },
+      "errors_only": {
+        "type": "boolean",
+        "default": false
+      },
+      "limit": {
+        "type": "integer",
+        "default": 20,
+        "enum": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19,
+          20,
+          21,
+          22,
+          23,
+          24,
+          25,
+          26,
+          27,
+          28,
+          29,
+          30
+        ],
+        "description": "参数必须满足 {\"minimum\":1,\"maximum\":30}"
+      }
+    }
+  },
+  "input_limits": {
+    "properties": {
+      "end": {
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\\.[0-9]+)?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])(?![\\s\\S])"
+      },
+      "pod_name": {
+        "minLength": 1,
+        "maxLength": 253,
+        "pattern": "^[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?(?:\\.[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?)*(?![\\s\\S])"
+      },
+      "container": {
+        "minLength": 1,
+        "maxLength": 63,
+        "pattern": "^[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?(?![\\s\\S])"
+      },
+      "contains": {
+        "maxItems": 3,
+        "items": {
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[^\\x00-\\x1f\\x7f]*(?![\\s\\S])"
+        }
+      },
+      "exclude": {
+        "maxItems": 3,
+        "items": {
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[^\\x00-\\x1f\\x7f]*(?![\\s\\S])"
+        }
+      },
+      "limit": {
+        "minimum": 1,
+        "maximum": 30
+      }
+    }
+  },
+  "resource_types": [
+    "k8s.deployment@1"
+  ],
+  "max_result_bytes": 24576,
+  "timeout_seconds": 12.0,
+  "description": "Read bounded logs for the bound Deployment",
+  "risk": "read",
+  "output_schema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  },
+  "display": {
+    "title": "query_logs",
+    "sections": []
+  },
+  "action_display": null,
+  "reason": "收紧日志参数契约；新增不可变 query_logs@2，沿用既有只读 Provider 与结果约束"
+}

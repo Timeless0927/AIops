@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from apps.observability_http import run_service
+from apps.observability_runtime import run_service
 
 from . import APP_NAME
 from .facade import TOOL_NAME, query_logs
