@@ -1,0 +1,11 @@
+# Standalone resource, same namespace as Gateway and Runtime. No external ingress.
+apiVersion: v1
+kind: Service
+metadata:
+  name: aiops-gateway-tool-callback
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: aiops-gateway
+  ports:
+    - {name: dsh-tools, port: 8443, targetPort: dsh-tools, protocol: TCP}

@@ -6,8 +6,6 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     HOME=/root \
-    HERMES_HOME=/data/hermes \
-    HERMES_CONFIG=/data/hermes/config.yaml \
     AIOPS_DATA_DIR=/data/aiops
 
 WORKDIR /app
@@ -21,27 +19,21 @@ RUN apt-get update \
 COPY requirements-runtime.txt /app/requirements-runtime.txt
 RUN pip install --retries 5 --timeout 120 -r /app/requirements-runtime.txt
 
-FROM base AS hermes-runtime
-
-COPY hermes-agent /tmp/hermes-agent
-RUN pip install "hermes-agent[messaging,feishu] @ file:///tmp/hermes-agent"
-
 FROM base AS gateway
 
 RUN mkdir -p /app/apps /app/deploy /app/runtime
-COPY apps/__init__.py apps/service_http.py /app/apps/
+COPY apps/__init__.py apps/internal_auth.py apps/service_http.py /app/apps/
+COPY apps/observability_http.py apps/observability_runtime.py apps/observability_network.py apps/observability_record_resolver.py apps/observability_source.py /app/apps/
 COPY apps/aiops_k8s_gateway /app/apps/aiops_k8s_gateway
+COPY bootstrap_service.py /app/bootstrap_service.py
 COPY aiops /app/aiops
-COPY toolsets/__init__.py toolsets/audit_log.py toolsets/incident_store.py /app/toolsets/
-COPY runtime/__init__.py runtime/service_image_smoke.py /app/runtime/
+COPY runtime/__init__.py runtime/service_image_smoke.py runtime/service_mesh_smoke.py /app/runtime/
 COPY deploy/entrypoint-gateway.sh /app/deploy/entrypoint-gateway.sh
 RUN chmod +x /app/deploy/entrypoint-gateway.sh
 
 ENV AIOPS_GATEWAY_HOST=0.0.0.0 \
     AIOPS_GATEWAY_PORT=8080 \
-    AIOPS_CONNECTOR_URL=http://connector:8081 \
-    AIOPS_HERMES_URL=http://hermes:8082 \
-    AIOPS_HERMES_DIAGNOSIS_PATH=/diagnosis/sessions
+    AIOPS_CONNECTOR_URL=http://connector:8081
 
 EXPOSE 8080
 HEALTHCHECK --interval=10s --timeout=3s --retries=6 \
@@ -49,26 +41,41 @@ HEALTHCHECK --interval=10s --timeout=3s --retries=6 \
 
 ENTRYPOINT ["/app/deploy/entrypoint-gateway.sh"]
 
-FROM hermes-runtime AS hermes
+FROM python:3.11-slim AS verification
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+WORKDIR /app
+
+COPY verification_service /app/verification_service
+COPY runtime/__init__.py runtime/service_image_smoke.py /app/runtime/
+
+USER 65532:65532
+
+EXPOSE 8080 8081 9090
+
+ENTRYPOINT ["python3", "-m", "verification_service"]
+CMD ["serve"]
+
+FROM base AS notification
 
 RUN mkdir -p /app/apps /app/deploy /app/runtime
-COPY apps/__init__.py apps/service_http.py /app/apps/
-COPY hermes /app/hermes
+COPY apps/__init__.py apps/internal_auth.py apps/service_http.py /app/apps/
+COPY notification_service /app/notification_service
 COPY aiops /app/aiops
-COPY runtime/__init__.py runtime/service_image_smoke.py runtime/service_mesh_smoke.py runtime/hermes_gateway.py runtime/feishu_approval_overlay.py runtime/approval_execution_worker.py /app/runtime/
-COPY toolsets /app/toolsets
-COPY deploy/entrypoint-hermes.sh /app/deploy/entrypoint-hermes.sh
-RUN chmod +x /app/deploy/entrypoint-hermes.sh
+COPY runtime/__init__.py runtime/service_image_smoke.py /app/runtime/
+COPY deploy/entrypoint-notification.sh /app/deploy/entrypoint-notification.sh
+RUN chmod +x /app/deploy/entrypoint-notification.sh
 
-ENV AIOPS_HERMES_HOST=0.0.0.0 \
-    AIOPS_HERMES_PORT=8082 \
-    AIOPS_GATEWAY_URL=http://gateway:8080
+ENV AIOPS_NOTIFICATION_HOST=0.0.0.0 \
+    AIOPS_NOTIFICATION_PORT=8086
 
-EXPOSE 8082
+EXPOSE 8086
 HEALTHCHECK --interval=10s --timeout=3s --retries=6 \
-    CMD curl -fsS "http://127.0.0.1:${AIOPS_HERMES_PORT}/healthz" >/dev/null || exit 1
+    CMD curl -fsS "http://127.0.0.1:${AIOPS_NOTIFICATION_PORT}/healthz" >/dev/null || exit 1
 
-ENTRYPOINT ["/app/deploy/entrypoint-hermes.sh"]
+ENTRYPOINT ["/app/deploy/entrypoint-notification.sh"]
 
 FROM base AS connectors
 
@@ -98,10 +105,11 @@ ENTRYPOINT ["/app/deploy/entrypoint-connector.sh"]
 FROM base AS mcp-prometheus
 
 RUN mkdir -p /app/apps /app/deploy /app/runtime /app/toolsets
-COPY apps/__init__.py apps/service_http.py apps/observability_http.py /app/apps/
+COPY apps/__init__.py apps/internal_auth.py apps/service_http.py apps/observability_http.py /app/apps/
+COPY apps/observability_runtime.py apps/observability_network.py apps/observability_record_resolver.py apps/observability_source.py /app/apps/
 COPY apps/mcp_prometheus /app/apps/mcp_prometheus
 COPY aiops /app/aiops
-COPY toolsets/__init__.py toolsets/query_guard.py toolsets/audit_log.py toolsets/prometheus_query.py /app/toolsets/
+COPY toolsets/__init__.py toolsets/audit_log.py /app/toolsets/
 COPY runtime/__init__.py runtime/service_image_smoke.py /app/runtime/
 COPY deploy/entrypoint-mcp-prometheus.sh /app/deploy/entrypoint-mcp-prometheus.sh
 RUN chmod +x /app/deploy/entrypoint-mcp-prometheus.sh
@@ -118,11 +126,12 @@ ENTRYPOINT ["/app/deploy/entrypoint-mcp-prometheus.sh"]
 FROM base AS mcp-loki
 
 RUN mkdir -p /app/apps /app/deploy /app/runtime /app/toolsets
-COPY apps/__init__.py apps/service_http.py apps/observability_http.py /app/apps/
+COPY apps/__init__.py apps/internal_auth.py apps/service_http.py apps/observability_http.py /app/apps/
+COPY apps/observability_runtime.py apps/observability_network.py apps/observability_record_resolver.py apps/observability_source.py /app/apps/
 COPY apps/mcp_loki /app/apps/mcp_loki
 COPY aiops /app/aiops
-COPY toolsets/__init__.py toolsets/query_guard.py toolsets/audit_log.py toolsets/loki_query.py /app/toolsets/
-COPY runtime/__init__.py runtime/service_image_smoke.py runtime/image_smoke.py /app/runtime/
+COPY toolsets/__init__.py toolsets/audit_log.py /app/toolsets/
+COPY runtime/__init__.py runtime/service_image_smoke.py /app/runtime/
 COPY deploy/entrypoint-mcp-loki.sh /app/deploy/entrypoint-mcp-loki.sh
 RUN chmod +x /app/deploy/entrypoint-mcp-loki.sh
 
@@ -138,10 +147,11 @@ ENTRYPOINT ["/app/deploy/entrypoint-mcp-loki.sh"]
 FROM base AS mcp-topology
 
 RUN mkdir -p /app/apps /app/deploy /app/runtime /app/toolsets
-COPY apps/__init__.py apps/service_http.py apps/observability_http.py /app/apps/
+COPY apps/__init__.py apps/internal_auth.py apps/service_http.py apps/observability_http.py /app/apps/
+COPY apps/observability_source.py /app/apps/
 COPY apps/mcp_topology /app/apps/mcp_topology
 COPY aiops /app/aiops
-COPY toolsets/__init__.py toolsets/topology_store.py /app/toolsets/
+COPY toolsets/__init__.py /app/toolsets/
 COPY runtime/__init__.py runtime/service_image_smoke.py /app/runtime/
 COPY deploy/entrypoint-mcp-topology.sh /app/deploy/entrypoint-mcp-topology.sh
 RUN chmod +x /app/deploy/entrypoint-mcp-topology.sh
@@ -154,41 +164,3 @@ HEALTHCHECK --interval=10s --timeout=3s --retries=6 \
     CMD curl -fsS "http://127.0.0.1:${AIOPS_TOPOLOGY_MCP_PORT}/healthz" >/dev/null || exit 1
 
 ENTRYPOINT ["/app/deploy/entrypoint-mcp-topology.sh"]
-
-FROM base AS hermes-smoke
-
-RUN mkdir -p /app/apps /app/deploy /app/runtime
-COPY apps/__init__.py apps/service_http.py /app/apps/
-COPY hermes /app/hermes
-COPY aiops /app/aiops
-COPY toolsets/__init__.py toolsets/incident_store.py toolsets/incident_diagnosis.py /app/toolsets/
-COPY runtime/__init__.py runtime/service_image_smoke.py runtime/service_mesh_smoke.py /app/runtime/
-COPY deploy/entrypoint-hermes.sh /app/deploy/entrypoint-hermes.sh
-RUN chmod +x /app/deploy/entrypoint-hermes.sh
-
-ENV AIOPS_HERMES_HOST=0.0.0.0 \
-    AIOPS_HERMES_PORT=8082 \
-    AIOPS_GATEWAY_URL=http://gateway:8080
-
-EXPOSE 8082
-HEALTHCHECK --interval=10s --timeout=3s --retries=6 \
-    CMD curl -fsS "http://127.0.0.1:${AIOPS_HERMES_PORT}/healthz" >/dev/null || exit 1
-
-ENTRYPOINT ["/app/deploy/entrypoint-hermes.sh"]
-
-FROM hermes-runtime AS aiops
-
-RUN mkdir -p /app/deploy
-COPY aiops /app/aiops
-COPY apps /app/apps
-COPY hermes /app/hermes
-COPY hooks /app/hooks
-COPY runtime /app/runtime
-COPY skills /app/skills
-COPY toolsets /app/toolsets
-COPY deploy/entrypoint.sh deploy/hermes-config.template.yaml /app/deploy/
-RUN chmod +x /app/deploy/entrypoint.sh
-
-VOLUME ["/data"]
-
-ENTRYPOINT ["/app/deploy/entrypoint.sh"]

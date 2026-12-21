@@ -5,6 +5,7 @@ from __future__ import annotations
 import subprocess
 import time
 from collections.abc import Sequence
+from dataclasses import dataclass
 from selectors import DefaultSelector, EVENT_READ
 from typing import Any
 
@@ -45,6 +46,7 @@ _GET_RESOURCES = {
     "deployments",
     "deployment",
     "deploy",
+    "replicasets",
     "events",
     "event",
     "ev",
@@ -60,7 +62,7 @@ _ROLLOUT_RESOURCES = {"deployments", "deployment", "deploy"}
 _READ_FLAGS_WITH_VALUE = {"-n", "--namespace", "-l", "--selector", "-o", "--output", "--field-selector"}
 _LOG_FLAGS_WITH_VALUE = {"-n", "--namespace", "--since", "--since-time", "--tail", "--container", "-c"}
 _LOG_BOOLEAN_FLAGS = {"--previous"}
-_ROLLOUT_FLAGS_WITH_VALUE = {"-n", "--namespace"}
+_ROLLOUT_FLAGS_WITH_VALUE = {"-n", "--namespace", "--revision"}
 _OUTPUT_FORMATS = {"wide", "json", "yaml"}
 _LOW_RISK_LEVELS = {None, "", "low"}
 _FORBIDDEN_GLOBAL_FLAGS = {
@@ -95,6 +97,19 @@ _ALWAYS_FORBIDDEN_FLAGS = {
     "-R",
 }
 _SHELL_CONTROL_TOKENS = {";", "&&", "||", "|", "$(", "`"}
+
+
+@dataclass(frozen=True)
+class RawReadResult:
+    """Validated kubectl output before Connector redaction."""
+
+    status: str
+    stdout: str = ""
+    stderr: str = ""
+    exit_code: int | None = None
+    truncated: bool = False
+    error_code: str | None = None
+    error_message: str | None = None
 
 
 class _ParsedArgv:
@@ -469,8 +484,6 @@ def validate_command_envelope(
         raise ValueError("cluster_id does not match connector")
     if envelope.namespace not in allowed_namespaces and "*" not in allowed_namespaces:
         raise ValueError("namespace_out_of_scope")
-    if envelope.action_type != "read":
-        raise ValueError("command_rejected: action_type must be read")
     if envelope.risk_level not in _LOW_RISK_LEVELS:
         raise ValueError("command_rejected: risk_level must be low or empty")
     if not envelope.grant_id:
@@ -480,6 +493,8 @@ def validate_command_envelope(
     if any(token in _SHELL_CONTROL_TOKENS for token in envelope.argv):
         raise ValueError("command_rejected: shell control tokens are not allowed")
     _validate_argv_namespace(envelope, allowed_namespaces)
+    if envelope.action_type != "read":
+        raise ValueError("command_rejected: action_type must be read")
     _validate_read_allowlist(envelope.argv)
     if envelope.timeout_seconds > MAX_TIMEOUT_SECONDS:
         raise ValueError("command_rejected: timeout exceeds connector limit")
@@ -500,6 +515,60 @@ def execute_command_envelope(
     Calls kubectl with argv only, enforces timeout/output limits, and returns a
     controlled `ResultEnvelope` for both success and rejection paths.
     """
+    raw = execute_read_json(
+        envelope,
+        connector_id=connector_id,
+        connector_cluster_id=connector_cluster_id,
+        allowed_namespaces=allowed_namespaces,
+        popen_factory=popen_factory,
+    )
+    if raw.status == "command_rejected":
+        return rejected_result(
+            envelope,
+            connector_id=connector_id,
+            error_code=raw.error_code or "command_rejected",
+            error_message=raw.error_message or raw.stderr,
+        )
+    if raw.error_code == "backend_unavailable":
+        # Preserve the original startup-failure envelope, before output processing.
+        return _result(envelope, connector_id=connector_id, status=raw.status,
+                       stderr=raw.stderr, exit_code=raw.exit_code,
+                       error_code=raw.error_code, error_message=raw.error_message)
+
+    command = _argv_to_command(envelope.argv)
+    redacted_stdout = redact_k8s_output(raw.stdout, command)
+    redacted_stderr = redact_k8s_output(raw.stderr, command)
+    if hasattr(redacted_stdout, "__await__"):
+        import asyncio
+
+        redacted_stdout = asyncio.run(redacted_stdout)
+        redacted_stderr = asyncio.run(redacted_stderr)
+
+    limited_stdout, stdout_truncated = _truncate_text(str(redacted_stdout), envelope.output_limit_bytes)
+    limited_stderr, stderr_truncated = _truncate_text(str(redacted_stderr), envelope.output_limit_bytes)
+    status = raw.status
+    return _result(
+        envelope,
+        connector_id=connector_id,
+        status=status,
+        stdout=limited_stdout if status == "succeeded" or raw.error_code == "output_limit_exceeded" else "",
+        stderr=limited_stderr if status != "succeeded" else limited_stderr,
+        exit_code=raw.exit_code,
+        truncated=raw.truncated or stdout_truncated or stderr_truncated,
+        error_code=raw.error_code,
+        error_message=None if raw.error_code is None else limited_stderr or limited_stdout or raw.error_code,
+    )
+
+
+def execute_read_json(
+    envelope: CommandEnvelope,
+    *,
+    connector_id: str = "connector-local",
+    connector_cluster_id: str | None = None,
+    allowed_namespaces: set[str] | None = None,
+    popen_factory: Any = None,
+) -> RawReadResult:
+    """Validate and execute a read, returning bounded output before redaction."""
     try:
         validate_command_envelope(
             envelope,
@@ -509,9 +578,9 @@ def execute_command_envelope(
     except ValueError as exc:
         message = str(exc)
         code = message.split(":", 1)[0] if ":" in message else "command_rejected"
-        return rejected_result(
-            envelope,
-            connector_id=connector_id,
+        return RawReadResult(
+            status="command_rejected",
+            stderr=message,
             error_code=code,
             error_message=message,
         )
@@ -526,36 +595,24 @@ def execute_command_envelope(
         if error_code is None and exit_code != 0:
             error_code = "execution_failed"
     except FileNotFoundError as exc:
-        return _result(
-            envelope,
-            connector_id=connector_id,
+        message = f"kubectl startup failed: {exc}"
+        return RawReadResult(
             status="failed",
-            stderr=f"kubectl startup failed: {exc}",
+            stderr=message,
             exit_code=-1,
             error_code="backend_unavailable",
-            error_message=f"kubectl startup failed: {exc}",
+            error_message=message,
         )
 
-    command = _argv_to_command(envelope.argv)
-    redacted_stdout = redact_k8s_output(stdout, command)
-    redacted_stderr = redact_k8s_output(stderr, command)
-    if hasattr(redacted_stdout, "__await__"):
-        import asyncio
-
-        redacted_stdout = asyncio.run(redacted_stdout)
-        redacted_stderr = asyncio.run(redacted_stderr)
-
-    limited_stdout, stdout_truncated = _truncate_text(str(redacted_stdout), envelope.output_limit_bytes)
-    limited_stderr, stderr_truncated = _truncate_text(str(redacted_stderr), envelope.output_limit_bytes)
+    # The collector limits the combined raw byte streams. Do not truncate a
+    # second time after decoding: replacement characters may expand invalid UTF-8.
     status = "succeeded" if exit_code == 0 and error_code is None else "failed"
-    return _result(
-        envelope,
-        connector_id=connector_id,
+    return RawReadResult(
         status=status,
-        stdout=limited_stdout if status == "succeeded" or error_code == "output_limit_exceeded" else "",
-        stderr=limited_stderr if status != "succeeded" else limited_stderr,
+        stdout=stdout,
+        stderr=stderr,
         exit_code=exit_code,
-        truncated=truncated or stdout_truncated or stderr_truncated,
+        truncated=truncated,
         error_code=error_code,
-        error_message=None if error_code is None else limited_stderr or limited_stdout or error_code,
+        error_message=None if error_code is None else stderr or stdout or error_code,
     )

@@ -1,0 +1,784 @@
+{
+  "binding": {
+    "audience": "test-gateway",
+    "startup_id": "startup-test-1",
+    "cluster_id": "cluster-test",
+    "integration_id": "prom-test",
+    "integration_revision": 1,
+    "capability": "metrics",
+    "capability_version": "1",
+    "mcp_endpoint_digest": "b6bf7bc8d96f3ea9d132c83b3da8e7760e420138485657372db4d6a981d3fd9e",
+    "policy_revision": 1,
+    "source_generation": "generation-2",
+    "proof_revision": 2,
+    "tenant": null,
+    "namespace": "test",
+    "deployment_uid": "dep-uid",
+    "deployment_name": "checkout",
+    "deployment_created_at": "2026-11-02T00:00:00Z",
+    "binding_fingerprint": "80f70afeef3caa57646fd20afb95be9c3f2c03d38e091906de31838813dcc22e",
+    "anchor_digest": "79bfb0e2ba76b9d447606ddbcc494834f05a4c11deb052e74b49ea307a3c5bcd",
+    "source_type": "prometheus",
+    "request_id": "request-test",
+    "tool_revision": "1",
+    "arguments_digest": "090772cf4068973daad3f715eb788d39fe2c02be42efd86de81f0e59198d6237",
+    "context_digest": "ea7792a26f405e2ae9c6f49ca93bbe6076ceac0a1fc53d83426c7d7f2d9377e4",
+    "purpose": "read",
+    "target_digest": "34a04005bcaf206eec990bd9637d9fdb6725e0a0c0d4aebf003f17f4c956eb5c",
+    "window_start": "2026-11-02T00:10:00Z",
+    "window_end": "2026-11-02T00:15:00Z",
+    "history_from": "2026-11-02T00:00:00Z",
+    "history_checkpoint_digest": "dceb07adf1c684de8386cdfd68881beac6ca738d6e003256a4a49f7a18c3207b",
+    "history_policy_digest": "be1347fc16a14fc8d7a2231e68af73d5d4314e25e87cbeef46cf93c8f2b50818",
+    "ledger_semantics_digest": "632258769c6935f6983256e34f714d6a47c72647419e7dbd4b9c6a14eb3fc711",
+    "ledger_from": "2026-11-02T00:00:00Z",
+    "list_checkpoint": "list-1",
+    "ledger_boundary_digest": "25283ae1e3819c6b453b7ad0e1fcfba445902a820d86dbcf55d2d47314267fa2",
+    "mcp_instance_ids": [
+      "mcp-instance"
+    ],
+    "phase_windows": {
+      "ownership": [
+        "2026-11-02T00:14:00Z",
+        "2026-11-02T00:15:00Z"
+      ],
+      "main": [
+        "2026-11-02T00:10:00Z",
+        "2026-11-02T00:15:00Z"
+      ]
+    },
+    "route_digest": "19efd2252acf43436c9231ebfd2e2bca93bcc9b67de374a4958239a09702e54c",
+    "backend_identity_digest": "94eda08c664f4bf152bd7072fa5a5c29ddcdd54ab6927392a062fe9829a25eae",
+    "tenant_digest": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+    "closure_digest": "0b2b8a18e463a4838aec42aaab24361de5d0afb4b64d934ac1317f863874fafd",
+    "proof_digest": "5bac111f8e2434d439b64dd04bf9f04ebb3060db8b322369340c94befd5a60c8",
+    "expected_owner_query_digest": "d66578c2aff7d0ed50ef2287b020aefcc07154840e81295207ab6b7461dd2699",
+    "ownership_executed_request_digest": "7708b925397003205111f052591f20997d6680bebd5d2b54f1b9980e4792da2a",
+    "time_error_seconds": 0,
+    "proof_id": "proof-test",
+    "storage_identity_digest": "415a59185ac990f05432639d2e4ec494860342946cd56d1c7d253eca96880246",
+    "mcp_method": "POST",
+    "mcp_path": "/tools/metrics"
+  },
+  "current": {
+    "source_generation": "generation-2",
+    "proof_revision": 2,
+    "revision_high_water": 2,
+    "proof_digest": "5bac111f8e2434d439b64dd04bf9f04ebb3060db8b322369340c94befd5a60c8",
+    "revocation_epoch": 3,
+    "ledger_epoch": "ledger-1",
+    "time_high_water": "2026-11-02T00:15:00Z",
+    "startup_id": "startup-test-1"
+  },
+  "challenge": {
+    "value": "test-challenge-01234567890123456789",
+    "request_id": "request-test",
+    "purpose": "read",
+    "context_digest": "ea7792a26f405e2ae9c6f49ca93bbe6076ceac0a1fc53d83426c7d7f2d9377e4",
+    "startup_id": "startup-test-1",
+    "audience": "test-gateway",
+    "members": [
+      [
+        "coverage",
+        "prom-test",
+        "5bac111f8e2434d439b64dd04bf9f04ebb3060db8b322369340c94befd5a60c8"
+      ],
+      [
+        "source_permit",
+        "prom-test",
+        "5bac111f8e2434d439b64dd04bf9f04ebb3060db8b322369340c94befd5a60c8"
+      ]
+    ]
+  },
+  "proof": {
+    "kind": "source_policy",
+    "payload": {
+      "issuer_id": "source-test",
+      "key_id": "key-test",
+      "audience": "test-gateway",
+      "issued_at": "2026-11-02T00:15:00Z",
+      "not_before": "2026-11-02T00:00:00Z",
+      "not_after": "2026-11-02T23:59:59Z",
+      "schema_version": 1,
+      "proof_id": "proof-test",
+      "proof_revision": 2,
+      "policy_revision": 1,
+      "integration_id": "prom-test",
+      "integration_revision": 1,
+      "capability": "metrics",
+      "capability_version": "1",
+      "mcp_endpoint_digest": "b6bf7bc8d96f3ea9d132c83b3da8e7760e420138485657372db4d6a981d3fd9e",
+      "source_generation": "generation-2",
+      "route_digest": "19efd2252acf43436c9231ebfd2e2bca93bcc9b67de374a4958239a09702e54c",
+      "closure_digest": "0b2b8a18e463a4838aec42aaab24361de5d0afb4b64d934ac1317f863874fafd",
+      "backend_identity_digest": "94eda08c664f4bf152bd7072fa5a5c29ddcdd54ab6927392a062fe9829a25eae",
+      "tenant_digest": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+      "cluster_id": "cluster-test",
+      "history_from": "2026-11-02T00:00:00Z",
+      "history_checkpoint_digest": "dceb07adf1c684de8386cdfd68881beac6ca738d6e003256a4a49f7a18c3207b",
+      "history_policy_digest": "be1347fc16a14fc8d7a2231e68af73d5d4314e25e87cbeef46cf93c8f2b50818",
+      "evidence_digest": "22e18589a17ae66e02eb8e20b90440bb9cb07b7013c5b6204dd960f01db3c976"
+    },
+    "evidence": {
+      "route": {
+        "mcp_instances": [
+          {
+            "workload_uid": "mcp-workload",
+            "instance_uid": "mcp-instance",
+            "image_digest": "112c24c5527997090bf38b2292b76ce099ade3c93c80f69f5174fb79c13a2ee1",
+            "config_digest": "89c3c63f6167e10c1e24490d027d4154346506bc1c14e511cbbf76e771b59248",
+            "arguments_digest": "8690918a3ab4f2cec3b67bb598cabacc1a25ea87ebe1bd660216dd8516f3a04b",
+            "environment_digest": "bb181c8f7724ecef69d04329f33415ecf8f673c43489b984b053ea308ca2df1c",
+            "mounts_digest": "33a850989059283bd8dc8c5cec8fa62f341c1c635120c0278968f755124090ff",
+            "peer_identity_digest": "fba97a486cd72a43eefc7a5bbdf175bc5f87db774953494fafabb37ebf1b0aaf",
+            "generation": "generation-2",
+            "arguments": [
+              "--fixed-route"
+            ],
+            "environment": {
+              "ROUTE_MODE": "fixed"
+            },
+            "mounts": [
+              {
+                "identity": "mounted-config",
+                "digest": "6f39480b93bd351dc32b494eb82a5d5ad422b65f65b56450c49c0448676146f3"
+              }
+            ],
+            "config": {
+              "route_policy": "fixed_no_redirect_no_proxy",
+              "tenant": null,
+              "capability": "metrics",
+              "capability_version": "1",
+              "mcp_method": "POST",
+              "mcp_path": "/tools/metrics"
+            }
+          }
+        ],
+        "backend_instances": [
+          {
+            "workload_uid": "backend-workload",
+            "instance_uid": "backend-instance",
+            "image_digest": "e10a6370388bcbd112ca9afe696b78a7829f3696ccd87b9312147abc738f62c9",
+            "config_digest": "0b2b8a18e463a4838aec42aaab24361de5d0afb4b64d934ac1317f863874fafd",
+            "arguments_digest": "8690918a3ab4f2cec3b67bb598cabacc1a25ea87ebe1bd660216dd8516f3a04b",
+            "environment_digest": "bb181c8f7724ecef69d04329f33415ecf8f673c43489b984b053ea308ca2df1c",
+            "mounts_digest": "33a850989059283bd8dc8c5cec8fa62f341c1c635120c0278968f755124090ff",
+            "peer_identity_digest": "54d2adac3dc6c2f8003dfb47f9596db93155fc85a87000417b2cf13a4d5d0f78",
+            "generation": "generation-2",
+            "arguments": [
+              "--fixed-route"
+            ],
+            "environment": {
+              "ROUTE_MODE": "fixed"
+            },
+            "mounts": [
+              {
+                "identity": "mounted-config",
+                "digest": "6f39480b93bd351dc32b494eb82a5d5ad422b65f65b56450c49c0448676146f3"
+              }
+            ],
+            "config": {
+              "source_type": "prometheus",
+              "cluster_ids": [
+                "cluster-test"
+              ],
+              "flags": [
+                "local-storage-only",
+                "query-range-only"
+              ],
+              "rule_files": [],
+              "remote_read": [],
+              "ingestion": [],
+              "imports": [],
+              "jobs": [
+                {
+                  "name": "kube-state-metrics",
+                  "cluster_id": "cluster-test",
+                  "discovery": "cluster_authority",
+                  "target_identity_digests": [
+                    "bf1eefc014d0fc8ba9cf4ddf64f0f37f33e8ad91b7297fb037558f3f95e4c9c2"
+                  ],
+                  "honor_labels": false,
+                  "scope_labels": {
+                    "namespace": "__meta_kubernetes_namespace",
+                    "pod": "__meta_kubernetes_pod_name"
+                  },
+                  "address_binding": "authenticated_pod_exporter",
+                  "relabel_rules": []
+                },
+                {
+                  "name": "annotated-pods",
+                  "cluster_id": "cluster-test",
+                  "discovery": "cluster_authority",
+                  "target_identity_digests": [
+                    "08fb22a5c17d4d3bd6e97f9aa4ea8ad9729f910fcb0a85d631758df989fcae09"
+                  ],
+                  "honor_labels": false,
+                  "scope_labels": {
+                    "namespace": "__meta_kubernetes_namespace",
+                    "pod": "__meta_kubernetes_pod_name"
+                  },
+                  "address_binding": "authenticated_pod_exporter",
+                  "relabel_rules": []
+                }
+              ],
+              "pipeline": [],
+              "scrape_interval_seconds": 15,
+              "storage_identity_digest": "415a59185ac990f05432639d2e4ec494860342946cd56d1c7d253eca96880246"
+            }
+          }
+        ],
+        "candidates": [
+          "backend-instance",
+          "mcp-instance"
+        ],
+        "route_policy": "fixed_no_redirect_no_proxy",
+        "transport": "verified_tls",
+        "tenant": null,
+        "cluster_id": "cluster-test",
+        "config_dependencies": [
+          {
+            "identity": "effective-config",
+            "digest": "b79606fb3afea5bd1609ed40b622142f1c98125abcfe89a76a661b0e8e343910"
+          }
+        ],
+        "writers": [
+          {
+            "identity_digest": "b93006774cbdd4b299389a03ac3d88c3a76b460d538795bc12718011a909fba5",
+            "cluster_id": "cluster-test",
+            "mechanism": "prometheus",
+            "permissions_digest": "8efbde75bfcef4374a9fe0c8b02e5637f0e19e4bf51fefc86bf23aa9fbd9d346"
+          }
+        ],
+        "fencing": {
+          "controller_identity_digest": "684d00cea370566367a0a65115cd386dcb7d9c7a8c44491c4d71598d88e504a7",
+          "revocation_channel_digest": "c6a17d81de9a775abb519031b4729483e826b5322e94ef0c0ae9382e55d8c5d5",
+          "change_order": [
+            "stop_permits",
+            "durable_revoke_ack",
+            "drain_isolate",
+            "change"
+          ]
+        }
+      },
+      "closure": {
+        "source_type": "prometheus",
+        "cluster_ids": [
+          "cluster-test"
+        ],
+        "flags": [
+          "local-storage-only",
+          "query-range-only"
+        ],
+        "rule_files": [],
+        "remote_read": [],
+        "ingestion": [],
+        "imports": [],
+        "jobs": [
+          {
+            "name": "kube-state-metrics",
+            "cluster_id": "cluster-test",
+            "discovery": "cluster_authority",
+            "target_identity_digests": [
+              "bf1eefc014d0fc8ba9cf4ddf64f0f37f33e8ad91b7297fb037558f3f95e4c9c2"
+            ],
+            "honor_labels": false,
+            "scope_labels": {
+              "namespace": "__meta_kubernetes_namespace",
+              "pod": "__meta_kubernetes_pod_name"
+            },
+            "address_binding": "authenticated_pod_exporter",
+            "relabel_rules": []
+          },
+          {
+            "name": "annotated-pods",
+            "cluster_id": "cluster-test",
+            "discovery": "cluster_authority",
+            "target_identity_digests": [
+              "08fb22a5c17d4d3bd6e97f9aa4ea8ad9729f910fcb0a85d631758df989fcae09"
+            ],
+            "honor_labels": false,
+            "scope_labels": {
+              "namespace": "__meta_kubernetes_namespace",
+              "pod": "__meta_kubernetes_pod_name"
+            },
+            "address_binding": "authenticated_pod_exporter",
+            "relabel_rules": []
+          }
+        ],
+        "pipeline": [],
+        "scrape_interval_seconds": 15,
+        "storage_identity_digest": "415a59185ac990f05432639d2e4ec494860342946cd56d1c7d253eca96880246"
+      },
+      "history": {
+        "checkpoint_digest": "dceb07adf1c684de8386cdfd68881beac6ca738d6e003256a4a49f7a18c3207b",
+        "policy_digest": "be1347fc16a14fc8d7a2231e68af73d5d4314e25e87cbeef46cf93c8f2b50818",
+        "from": "2026-11-02T00:00:00Z",
+        "through": "2026-11-02T00:15:00Z",
+        "nodes": [
+          {
+            "parent_digest": "dceb07adf1c684de8386cdfd68881beac6ca738d6e003256a4a49f7a18c3207b",
+            "content_digest": "89a1a98e709fa672374b463bbd8d5946ff4f530c5e65be07bf17ef8473ec96e9",
+            "operation": "append",
+            "from": "2026-11-02T00:00:00Z",
+            "through": "2026-11-02T00:15:00Z",
+            "generation": "generation-2",
+            "retained_from": "2026-11-02T00:00:00Z"
+          }
+        ],
+        "head_digest": "d7935c560e77e5a84b6ded0d0055f537da996718e687f54fadfad6655cb36e11",
+        "ancestry_digest": "4edd8af44c601c4c0ddc9eede1531d1a6970b1bae4f46de656ace166afba2148",
+        "checkpoint": {
+          "generation": "generation-2",
+          "storage_identity_digest": "415a59185ac990f05432639d2e4ec494860342946cd56d1c7d253eca96880246",
+          "from": "2026-11-02T00:00:00Z",
+          "content_digest": "94eb89f9609ad5057e04ce10197276d60c3a7cf2a835839ba31488a85abb516a"
+        },
+        "policy": {
+          "operations": [
+            "append",
+            "compact",
+            "retain"
+          ],
+          "storage_identity_digest": "415a59185ac990f05432639d2e4ec494860342946cd56d1c7d253eca96880246",
+          "generation": "generation-2"
+        }
+      }
+    }
+  },
+  "permit": {
+    "kind": "source_permit",
+    "payload": {
+      "issuer_id": "source-test",
+      "key_id": "key-test",
+      "audience": "test-gateway",
+      "issued_at": "2026-11-02T00:15:00Z",
+      "not_before": "2026-11-02T00:15:00Z",
+      "not_after": "2026-11-02T00:15:25Z",
+      "permit_id": "permit-test",
+      "purpose": "read",
+      "proof_digest": "5bac111f8e2434d439b64dd04bf9f04ebb3060db8b322369340c94befd5a60c8",
+      "source_generation": "generation-2",
+      "route_digest": "19efd2252acf43436c9231ebfd2e2bca93bcc9b67de374a4958239a09702e54c",
+      "revocation_epoch": 3,
+      "observed_at": "2026-11-02T00:15:00Z",
+      "challenge": "test-challenge-01234567890123456789",
+      "context_digest": "ea7792a26f405e2ae9c6f49ca93bbe6076ceac0a1fc53d83426c7d7f2d9377e4",
+      "evidence_set_digest": "9d8473bac2f8efb424e6edafb1386c57bde4ba3e3d95c1a66f7811af2274f4f1",
+      "request_id": "request-test",
+      "tool_revision": "1",
+      "arguments_digest": "090772cf4068973daad3f715eb788d39fe2c02be42efd86de81f0e59198d6237",
+      "window_digest": "67027b3f3051cfb13308232aba5fbf451d71634886fd3a97f474aa1883fcecf1",
+      "history_through": "2026-11-02T00:15:00Z",
+      "history_lineage_digest": "d7935c560e77e5a84b6ded0d0055f537da996718e687f54fadfad6655cb36e11",
+      "ancestry_digest": "4edd8af44c601c4c0ddc9eede1531d1a6970b1bae4f46de656ace166afba2148"
+    },
+    "evidence": {
+      "checkpoint_digest": "dceb07adf1c684de8386cdfd68881beac6ca738d6e003256a4a49f7a18c3207b",
+      "policy_digest": "be1347fc16a14fc8d7a2231e68af73d5d4314e25e87cbeef46cf93c8f2b50818",
+      "from": "2026-11-02T00:00:00Z",
+      "through": "2026-11-02T00:15:00Z",
+      "nodes": [
+        {
+          "parent_digest": "dceb07adf1c684de8386cdfd68881beac6ca738d6e003256a4a49f7a18c3207b",
+          "content_digest": "89a1a98e709fa672374b463bbd8d5946ff4f530c5e65be07bf17ef8473ec96e9",
+          "operation": "append",
+          "from": "2026-11-02T00:00:00Z",
+          "through": "2026-11-02T00:15:00Z",
+          "generation": "generation-2",
+          "retained_from": "2026-11-02T00:00:00Z"
+        }
+      ],
+      "head_digest": "d7935c560e77e5a84b6ded0d0055f537da996718e687f54fadfad6655cb36e11",
+      "ancestry_digest": "4edd8af44c601c4c0ddc9eede1531d1a6970b1bae4f46de656ace166afba2148",
+      "checkpoint": {
+        "generation": "generation-2",
+        "storage_identity_digest": "415a59185ac990f05432639d2e4ec494860342946cd56d1c7d253eca96880246",
+        "from": "2026-11-02T00:00:00Z",
+        "content_digest": "94eb89f9609ad5057e04ce10197276d60c3a7cf2a835839ba31488a85abb516a"
+      },
+      "policy": {
+        "operations": [
+          "append",
+          "compact",
+          "retain"
+        ],
+        "storage_identity_digest": "415a59185ac990f05432639d2e4ec494860342946cd56d1c7d253eca96880246",
+        "generation": "generation-2"
+      }
+    }
+  },
+  "coverage": {
+    "kind": "coverage",
+    "payload": {
+      "issuer_id": "source-test",
+      "key_id": "key-test",
+      "audience": "test-gateway",
+      "issued_at": "2026-11-02T00:15:00Z",
+      "not_before": "2026-11-02T00:15:00Z",
+      "not_after": "2026-11-02T00:15:25Z",
+      "schema_version": 1,
+      "coverage_id": "coverage-test",
+      "cluster_id": "cluster-test",
+      "namespace": "test",
+      "deployment_uid": "dep-uid",
+      "deployment_created_at": "2026-11-02T00:00:00Z",
+      "binding_fingerprint": "80f70afeef3caa57646fd20afb95be9c3f2c03d38e091906de31838813dcc22e",
+      "anchor_digest": "79bfb0e2ba76b9d447606ddbcc494834f05a4c11deb052e74b49ea307a3c5bcd",
+      "source_generation": "generation-2",
+      "proof_digest": "5bac111f8e2434d439b64dd04bf9f04ebb3060db8b322369340c94befd5a60c8",
+      "ledger_epoch": "ledger-1",
+      "ledger_digest": "c8144cd1c47358d62119af0f14e6bc238d08808ed901d4f34d5b16a3a361f090",
+      "from_exclusive": "2026-11-02T00:00:00Z",
+      "through_inclusive": "2026-11-02T00:15:00Z",
+      "complete_through": "2026-11-02T00:15:00Z",
+      "list_checkpoint": "list-1",
+      "event_checkpoint": "8d9f3b4f2f8e7313b54d668728dd6e666ee593f055410e19bb947863f6289e37",
+      "continuity_digest": "56ccbc81546b23fcfa01d20aa9fb91d57e5cbca1196e9f72eef3d3316b5fde52",
+      "objects_digest": "c35c1c3f79902faee10a79c2fc016e6d7f6a27c76e283174ca37c0096e38bbd8",
+      "name_history_digest": "eeb91d4766e76b47629a5ed6d55fe3b5edd8d3bbdbec548fe0d62248248bd4d2",
+      "challenge": "test-challenge-01234567890123456789",
+      "evidence_set_digest": "9d8473bac2f8efb424e6edafb1386c57bde4ba3e3d95c1a66f7811af2274f4f1",
+      "expected_owner_query_digest": "d66578c2aff7d0ed50ef2287b020aefcc07154840e81295207ab6b7461dd2699"
+    },
+    "evidence": {
+      "semantics_digest": "632258769c6935f6983256e34f714d6a47c72647419e7dbd4b9c6a14eb3fc711",
+      "initial_objects": [
+        {
+          "kind": "Deployment",
+          "uid": "dep-uid",
+          "name": "checkout",
+          "namespace": "test",
+          "created_at": "2026-11-02T00:00:00Z",
+          "deleted_at": null,
+          "controller_uid": null
+        },
+        {
+          "kind": "ReplicaSet",
+          "uid": "rs-uid",
+          "name": "checkout-abc",
+          "namespace": "test",
+          "created_at": "2026-11-02T00:00:00Z",
+          "deleted_at": null,
+          "controller_uid": "dep-uid"
+        },
+        {
+          "kind": "Pod",
+          "uid": "pod-uid",
+          "name": "checkout-abc-xyz",
+          "namespace": "test",
+          "created_at": "2026-11-02T00:00:00Z",
+          "deleted_at": null,
+          "controller_uid": "rs-uid"
+        }
+      ],
+      "events": [],
+      "final_checkpoint": "8d9f3b4f2f8e7313b54d668728dd6e666ee593f055410e19bb947863f6289e37",
+      "resource_checkpoints": {
+        "Deployment": {
+          "initial": "list-1",
+          "final": "8d9f3b4f2f8e7313b54d668728dd6e666ee593f055410e19bb947863f6289e37",
+          "boundary_digest": "25283ae1e3819c6b453b7ad0e1fcfba445902a820d86dbcf55d2d47314267fa2"
+        },
+        "ReplicaSet": {
+          "initial": "list-1",
+          "final": "8d9f3b4f2f8e7313b54d668728dd6e666ee593f055410e19bb947863f6289e37",
+          "boundary_digest": "25283ae1e3819c6b453b7ad0e1fcfba445902a820d86dbcf55d2d47314267fa2"
+        },
+        "Pod": {
+          "initial": "list-1",
+          "final": "8d9f3b4f2f8e7313b54d668728dd6e666ee593f055410e19bb947863f6289e37",
+          "boundary_digest": "25283ae1e3819c6b453b7ad0e1fcfba445902a820d86dbcf55d2d47314267fa2"
+        }
+      },
+      "conservative_through": "2026-11-02T00:15:00Z",
+      "clock_error_seconds": 0,
+      "gaps": [],
+      "objects": [
+        {
+          "kind": "Deployment",
+          "uid": "dep-uid",
+          "name": "checkout",
+          "namespace": "test",
+          "created_at": "2026-11-02T00:00:00Z",
+          "deleted_at": null,
+          "controller_uid": null
+        },
+        {
+          "kind": "Pod",
+          "uid": "pod-uid",
+          "name": "checkout-abc-xyz",
+          "namespace": "test",
+          "created_at": "2026-11-02T00:00:00Z",
+          "deleted_at": null,
+          "controller_uid": "rs-uid"
+        },
+        {
+          "kind": "ReplicaSet",
+          "uid": "rs-uid",
+          "name": "checkout-abc",
+          "namespace": "test",
+          "created_at": "2026-11-02T00:00:00Z",
+          "deleted_at": null,
+          "controller_uid": "dep-uid"
+        }
+      ],
+      "name_history": [
+        [
+          "Deployment",
+          "test",
+          "checkout",
+          "dep-uid",
+          null
+        ],
+        [
+          "Pod",
+          "test",
+          "checkout-abc-xyz",
+          "pod-uid",
+          "rs-uid"
+        ],
+        [
+          "ReplicaSet",
+          "test",
+          "checkout-abc",
+          "rs-uid",
+          "dep-uid"
+        ]
+      ]
+    }
+  },
+  "request": {
+    "request_spec_version": 1,
+    "request_id": "request-test",
+    "permit_id": "permit-test",
+    "phase": "ownership",
+    "capability": "metrics",
+    "capability_version": "1",
+    "mcp_method": "POST",
+    "mcp_path": "/tools/metrics",
+    "source_generation": "generation-2",
+    "backend_identity_digest": "94eda08c664f4bf152bd7072fa5a5c29ddcdd54ab6927392a062fe9829a25eae",
+    "target_digest": "34a04005bcaf206eec990bd9637d9fdb6725e0a0c0d4aebf003f17f4c956eb5c",
+    "tenant": null,
+    "backend_request": {
+      "method": "GET",
+      "path": "/api/v1/query_range",
+      "query_parameters": {
+        "query": "synthetic-owner-query",
+        "start": "1793578440",
+        "end": "1793578500",
+        "step": "60"
+      },
+      "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "result_headers": {
+        "accept": "application/json"
+      }
+    },
+    "query_text": "synthetic-owner-query",
+    "start": "2026-11-02T00:14:00Z",
+    "end": "2026-11-02T00:15:00Z",
+    "step_seconds": "60",
+    "limit": null,
+    "direction": null,
+    "mode": "raw",
+    "projection": {
+      "max_series": 200,
+      "max_lines": null,
+      "sample_size": 2,
+      "cursor": null,
+      "max_bytes": 160000
+    },
+    "ownership_evidence_digest": null
+  },
+  "envelope": {
+    "tool_name": "metrics",
+    "request_id": "request-test",
+    "status": "succeeded",
+    "errors": [],
+    "truncated": false,
+    "data": {
+      "series": [
+        {
+          "metric": {
+            "job": "kube-state-metrics",
+            "aiops_part": "pod_uid",
+            "namespace": "test",
+            "pod": "checkout-abc-xyz",
+            "uid": "pod-uid"
+          },
+          "sample_count": 1,
+          "first_value": [
+            "1793578500",
+            "1"
+          ],
+          "last_value": [
+            "1793578500",
+            "1"
+          ]
+        },
+        {
+          "metric": {
+            "job": "kube-state-metrics",
+            "aiops_part": "pod_owner",
+            "namespace": "test",
+            "pod": "checkout-abc-xyz",
+            "owner_kind": "ReplicaSet",
+            "owner_name": "checkout-abc",
+            "owner_is_controller": "true"
+          },
+          "sample_count": 1,
+          "first_value": [
+            "1793578500",
+            "1"
+          ],
+          "last_value": [
+            "1793578500",
+            "1"
+          ]
+        },
+        {
+          "metric": {
+            "job": "kube-state-metrics",
+            "aiops_part": "rs_owner",
+            "namespace": "test",
+            "replicaset": "checkout-abc",
+            "owner_kind": "Deployment",
+            "owner_name": "checkout",
+            "owner_is_controller": "true"
+          },
+          "sample_count": 1,
+          "first_value": [
+            "1793578500",
+            "1"
+          ],
+          "last_value": [
+            "1793578500",
+            "1"
+          ]
+        },
+        {
+          "metric": {
+            "job": "kube-state-metrics",
+            "aiops_part": "dep_created_min",
+            "namespace": "test",
+            "deployment": "checkout"
+          },
+          "sample_count": 1,
+          "first_value": [
+            "1793578500",
+            "1793577600"
+          ],
+          "last_value": [
+            "1793578500",
+            "1793577600"
+          ]
+        },
+        {
+          "metric": {
+            "job": "kube-state-metrics",
+            "aiops_part": "rs_created_min",
+            "namespace": "test",
+            "replicaset": "checkout-abc"
+          },
+          "sample_count": 1,
+          "first_value": [
+            "1793578500",
+            "1793577600"
+          ],
+          "last_value": [
+            "1793578500",
+            "1793577600"
+          ]
+        },
+        {
+          "metric": {
+            "job": "kube-state-metrics",
+            "aiops_part": "dep_created_max",
+            "namespace": "test",
+            "deployment": "checkout"
+          },
+          "sample_count": 1,
+          "first_value": [
+            "1793578500",
+            "1793577600"
+          ],
+          "last_value": [
+            "1793578500",
+            "1793577600"
+          ]
+        },
+        {
+          "metric": {
+            "job": "kube-state-metrics",
+            "aiops_part": "rs_created_max",
+            "namespace": "test",
+            "replicaset": "checkout-abc"
+          },
+          "sample_count": 1,
+          "first_value": [
+            "1793578500",
+            "1793577600"
+          ],
+          "last_value": [
+            "1793578500",
+            "1793577600"
+          ]
+        },
+        {
+          "metric": {
+            "job": "kube-state-metrics",
+            "aiops_part": "rs_replicas_now",
+            "namespace": "test",
+            "replicaset": "checkout-abc"
+          },
+          "sample_count": 1,
+          "first_value": [
+            "1793578500",
+            "1"
+          ],
+          "last_value": [
+            "1793578500",
+            "1"
+          ]
+        },
+        {
+          "metric": {
+            "job": "kube-state-metrics",
+            "aiops_part": "ksm_up_min"
+          },
+          "sample_count": 1,
+          "first_value": [
+            "1793578500",
+            "1"
+          ],
+          "last_value": [
+            "1793578500",
+            "1"
+          ]
+        },
+        {
+          "metric": {
+            "job": "kube-state-metrics",
+            "aiops_part": "ksm_up_count"
+          },
+          "sample_count": 1,
+          "first_value": [
+            "1793578500",
+            "40"
+          ],
+          "last_value": [
+            "1793578500",
+            "40"
+          ]
+        }
+      ],
+      "returned_series": 10,
+      "series_count": 10
+    },
+    "audit": {
+      "synthetic": true
+    }
+  },
+  "now": "2026-11-02T00:15:01Z"
+}

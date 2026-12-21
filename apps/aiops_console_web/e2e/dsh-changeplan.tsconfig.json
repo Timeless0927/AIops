@@ -1,0 +1,4 @@
+{
+  "extends": "../tsconfig.json",
+  "include": ["dsh-changeplan*.ts", "console-dsh-changeplan.spec.ts"]
+}

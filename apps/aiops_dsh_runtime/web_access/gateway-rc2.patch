@@ -1,0 +1,31 @@
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -981,7 +981,7 @@
+ 		if (endpoint === "$events") {
+ 			releaseUplink(uplink);
+ 			assertPeerLive(peer, endpoint);
+-			requireInteractions(peer, endpoint);
++			if (peer.principal.kind !== "aiops-user") requireInteractions(peer, endpoint);
+ 			return this.openRemoteEvents(payload, signal, peer);
+ 		}
+ 		return this.openStream({
+@@ -1016,7 +1016,7 @@
+ 			yield {
+ 				...REMOTE_EVENT_STREAM_READY,
+ 				clientId,
+-				host: registration.host
++				host: peer.principal.kind === "aiops-user" ? { home: "" } : registration.host
+ 			};
+ 			yield* client.queue.iterate(lifetime);
+ 		} finally {
+@@ -1044,6 +1044,10 @@
+ 		let resolved = false;
+ 		let resources;
+ 		for (const client of this.remoteEventClients.values()) {
++			// Platform viewers receive only the declared sid + boolean status notification.
++			if (client.principal.kind === "aiops-user" && (frame.event !== "api-session/status"
++				|| frame.args.length !== 2 || typeof frame.args[0] !== "string" || !frame.args[0]
++				|| typeof frame.args[1] !== "boolean")) continue;
+ 			if (!client.answers) {
+ 				if (!resolved) {
+ 					resources = eventResources(frame.resources, frame.args);

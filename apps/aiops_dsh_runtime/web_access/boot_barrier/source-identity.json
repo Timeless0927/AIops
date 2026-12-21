@@ -1,0 +1,16 @@
+[
+  {
+    "path": "packages/client/web/src/boot-client.ts",
+    "input_sha256": "b37cd77c5d51f6bf8503e5fa3e2ebae5c367e096a97b2fc350cc6e4c2b1c6f43",
+    "output_sha256": "ef375ca902613e24f96b18cc92a199734f4268b3215fa67e7520c3b6cbf41d8e",
+    "input_lines": 89,
+    "output_lines": 139
+  },
+  {
+    "path": "packages/client/web/src/boot.ts",
+    "input_sha256": "643936d66067c2a4f460d04a676c69adbec9ab0edd0a4b864178baa933354e43",
+    "output_sha256": "7af3f9c61dc45880e31a4b8bc4c5a0ba58810fcf56dc61eb00a552ad57fddfde",
+    "input_lines": 123,
+    "output_lines": 127
+  }
+]

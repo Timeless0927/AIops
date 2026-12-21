@@ -1,0 +1,26 @@
+[
+  {
+    "name": "@deepseek-ai/dsh-client-web",
+    "version": "0.2.1-rc.2",
+    "filename": "deepseek-ai-dsh-client-web-0.2.1-rc.2.tgz",
+    "integrity": "sha512-eGAqJL2eN8imZIh+iyQy92h6K1zwbaA7hQ5DIwebZQ1B/Ljhc8ZBqJap4LZzUSC2bKGoLcYKGWQPiG3H0UCksg==",
+    "shasum": "cac174c7decd39c53b150075c96ce3fdedfaa91b",
+    "sha256": "9862f272743a390eb4b461cfed61800a99f95493b223f46e49137e1d6b62ebc4"
+  },
+  {
+    "name": "@deepseek-ai/dsh-web-frontend",
+    "version": "0.2.1-rc.2",
+    "filename": "deepseek-ai-dsh-web-frontend-0.2.1-rc.2.tgz",
+    "integrity": "sha512-Ouy34Yu1kIB+IDoAFyfqjbEpvAPdhjFFe/h06vsAdwqrQamYl96wrwCb6AsaOMES3lOJhxmBwJPS/KnE+CwuMg==",
+    "shasum": "e4ed7247dd006cf92385935bba71b76d61e2b5f1",
+    "sha256": "9e393f08ef8e60c4790cec31526abeb3f89e7788254aaccc7301edbec4657d97"
+  },
+  {
+    "name": "@deepseek-ai/dsh-web-app",
+    "version": "0.2.1-rc.2",
+    "filename": "deepseek-ai-dsh-web-app-0.2.1-rc.2.tgz",
+    "integrity": "sha512-PCWhkSc/WJsGDnMwO1XHI1izzjyAR1nChnixQE9cmsllBwXcgauaD5NxBW5pNe8gqTn/aXZUXDm+Rng6WgXJ4Q==",
+    "shasum": "13767618feb8a210bf6ad83683c7dcfe17106850",
+    "sha256": "03a1744e3b27eaeced8350ee03217da83ee015bb9b7d8085a8960252aec133dc"
+  }
+]

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 import time
@@ -51,34 +52,55 @@ def test_dockerfile_declares_independent_service_targets() -> None:
     dockerfile = Path("Dockerfile.aiops").read_text(encoding="utf-8")
 
     assert "FROM base AS gateway" in dockerfile
-    assert "FROM hermes-runtime AS hermes" in dockerfile
+    assert "FROM python:3.11-slim AS verification" in dockerfile
+    assert "FROM base AS diagnosis" in dockerfile
+    assert "FROM base AS notification" in dockerfile
     assert "FROM base AS connectors" in dockerfile
     assert "FROM base AS mcp-prometheus" in dockerfile
     assert "FROM base AS mcp-loki" in dockerfile
     assert "FROM base AS mcp-topology" in dockerfile
-    assert "FROM base AS hermes-smoke" in dockerfile
-    assert "FROM hermes-runtime AS aiops" in dockerfile
+    assert "FROM base AS diagnosis-smoke" in dockerfile
+    assert "FROM base AS aiops" not in dockerfile
     assert "pip install --retries 5 --timeout 120 -r /app/requirements-runtime.txt" in dockerfile
-    assert 'pip install "hermes-agent[messaging,feishu] @ file:///tmp/hermes-agent"' in dockerfile
+    assert "diagnosis-agent" not in dockerfile
+    assert "console-web" not in dockerfile
+    assert "node:22-alpine" not in dockerfile
+    assert "nginx:1.27-alpine" not in dockerfile
+    assert "aiops_console_web" not in dockerfile
     assert 'ENTRYPOINT ["/app/deploy/entrypoint-gateway.sh"]' in dockerfile
-    assert 'ENTRYPOINT ["/app/deploy/entrypoint-hermes.sh"]' in dockerfile
+    assert 'ENTRYPOINT ["python3", "-m", "verification_service"]' in dockerfile
+    assert 'ENTRYPOINT ["/app/deploy/entrypoint-diagnosis.sh"]' in dockerfile
+    assert 'ENTRYPOINT ["/app/deploy/entrypoint-notification.sh"]' in dockerfile
     assert 'ENTRYPOINT ["/app/deploy/entrypoint-connector.sh"]' in dockerfile
     assert 'ENTRYPOINT ["/app/deploy/entrypoint-mcp-prometheus.sh"]' in dockerfile
     assert 'ENTRYPOINT ["/app/deploy/entrypoint-mcp-loki.sh"]' in dockerfile
     assert 'ENTRYPOINT ["/app/deploy/entrypoint-mcp-topology.sh"]' in dockerfile
     assert "HEALTHCHECK" in dockerfile
+    assert dockerfile.count("apps/internal_auth.py") == 7
+
+
+def test_diagnosis_smoke_copies_the_production_toolsets_boundary() -> None:
+    dockerfile = Path("Dockerfile.aiops").read_text(encoding="utf-8")
+    diagnosis_smoke = dockerfile.split("FROM base AS diagnosis-smoke", 1)[1]
+
+    assert "COPY toolsets /app/toolsets" in diagnosis_smoke
 
 
 def test_gateway_image_defaults_include_alertmanager_handoff_env() -> None:
     dockerfile = Path("Dockerfile.aiops").read_text(encoding="utf-8")
 
     assert "AIOPS_CONNECTOR_URL=http://connector:8081" in dockerfile
-    assert "AIOPS_HERMES_URL=http://hermes:8082" in dockerfile
-    assert "AIOPS_HERMES_DIAGNOSIS_PATH=/diagnosis/sessions" in dockerfile
+    assert "AIOPS_DIAGNOSIS_URL=http://diagnosis:8082" in dockerfile
+    assert "AIOPS_DIAGNOSIS_PATH=/diagnosis/sessions" in dockerfile
 
 
 def test_dockerfile_does_not_copy_entire_repository_into_service_images() -> None:
     dockerfile = Path("Dockerfile.aiops").read_text(encoding="utf-8")
+
+    for line in dockerfile.splitlines():
+        if line.startswith("COPY "):
+            for source in shlex.split(line)[1:-1]:
+                assert (ROOT / source).exists(), f"Docker COPY source missing: {source}"
 
     assert "COPY . /app" not in dockerfile
     assert "COPY requirements-runtime.txt /app/requirements-runtime.txt" in dockerfile
@@ -89,7 +111,6 @@ def test_dockerfile_does_not_copy_entire_repository_into_service_images() -> Non
     service_copy_boundaries = {
         "gateway": (
             "COPY apps/aiops_k8s_gateway /app/apps/aiops_k8s_gateway",
-            "COPY toolsets/__init__.py toolsets/audit_log.py toolsets/incident_store.py /app/toolsets/",
             "COPY deploy/entrypoint-gateway.sh /app/deploy/entrypoint-gateway.sh",
         ),
         "connectors": (
@@ -99,28 +120,38 @@ def test_dockerfile_does_not_copy_entire_repository_into_service_images() -> Non
         ),
         "mcp-prometheus": (
             "COPY apps/mcp_prometheus /app/apps/mcp_prometheus",
-            "COPY toolsets/__init__.py toolsets/query_guard.py toolsets/audit_log.py toolsets/prometheus_query.py /app/toolsets/",
+            "COPY toolsets/__init__.py toolsets/audit_log.py /app/toolsets/",
             "COPY deploy/entrypoint-mcp-prometheus.sh /app/deploy/entrypoint-mcp-prometheus.sh",
         ),
         "mcp-loki": (
             "COPY apps/mcp_loki /app/apps/mcp_loki",
-            "COPY toolsets/__init__.py toolsets/query_guard.py toolsets/audit_log.py toolsets/loki_query.py /app/toolsets/",
+            "COPY toolsets/__init__.py toolsets/audit_log.py /app/toolsets/",
             "COPY deploy/entrypoint-mcp-loki.sh /app/deploy/entrypoint-mcp-loki.sh",
         ),
         "mcp-topology": (
             "COPY apps/mcp_topology /app/apps/mcp_topology",
-            "COPY toolsets/__init__.py toolsets/topology_store.py /app/toolsets/",
+            "COPY toolsets/__init__.py /app/toolsets/",
             "COPY deploy/entrypoint-mcp-topology.sh /app/deploy/entrypoint-mcp-topology.sh",
         ),
-        "hermes": (
-            "COPY hermes /app/hermes",
-            "COPY toolsets/__init__.py toolsets/incident_store.py toolsets/incident_diagnosis.py /app/toolsets/",
-            "COPY deploy/entrypoint-hermes.sh /app/deploy/entrypoint-hermes.sh",
+        "notification": (
+            "COPY notification_service /app/notification_service",
+            "COPY runtime/__init__.py runtime/service_image_smoke.py /app/runtime/",
+            "COPY deploy/entrypoint-notification.sh /app/deploy/entrypoint-notification.sh",
+        ),
+        "diagnosis": (
+            "COPY diagnosis_service /app/diagnosis_service",
+            "COPY toolsets /app/toolsets",
+            "COPY deploy/entrypoint-diagnosis.sh /app/deploy/entrypoint-diagnosis.sh",
+        ),
+        "verification": (
+            "COPY verification_service /app/verification_service",
+            "COPY runtime/__init__.py runtime/service_image_smoke.py /app/runtime/",
         ),
     }
     for expected_lines in service_copy_boundaries.values():
         for expected_line in expected_lines:
             assert expected_line in dockerfile
+    assert "COPY apps/aiops_console" not in dockerfile
 
 
 def test_dockerignore_excludes_non_runtime_build_context() -> None:
@@ -148,44 +179,45 @@ def test_k8s_readme_documents_dockerfile_targets_and_copy_boundaries() -> None:
     assert "Dockerfile path `Dockerfile.aiops`" in readme
     for target in (
         "`gateway`",
+        "`verification`",
         "`connectors`",
-        "`hermes`",
+        "`diagnosis`",
         "`mcp-prometheus`",
         "`mcp-loki`",
         "`mcp-topology`",
-        "`aiops`",
     ):
         assert target in readme
+    assert "aiops-console-web" not in readme
+    assert "console-web" not in readme
     assert "The Dockerfile must not use `COPY . /app`" in readme
     assert "tests/`, `docs/`, `deploy/k8s/`" in readme
 
 
-def test_k8s_config_wires_gateway_to_hermes_handoff() -> None:
-    for configmap_path in ("deploy/k8s/configmap.yaml", "deploy/k8s/base/configmap.yaml"):
-        configmap = yaml.safe_load(Path(configmap_path).read_text(encoding="utf-8"))
-        data = configmap["data"]
-        assert data["AIOPS_HERMES_URL"] == "http://aiops-hermes:8082"
-        assert data["AIOPS_HERMES_DIAGNOSIS_PATH"] == "/diagnosis/sessions"
-        assert data["AIOPS_TOPOLOGY_MCP_URL"] == "http://aiops-mcp-topology:8085"
+def test_k8s_config_wires_gateway_to_diagnosis_handoff() -> None:
+    configmap = yaml.safe_load(Path("deploy/k8s/base/configmap.yaml").read_text(encoding="utf-8"))
+    data = configmap["data"]
+    assert data["AIOPS_DIAGNOSIS_URL"] == "http://aiops-diagnosis:8082"
+    assert data["AIOPS_DIAGNOSIS_PATH"] == "/diagnosis/sessions"
+    assert data["AIOPS_TOPOLOGY_MCP_URL"] == "http://aiops-mcp-topology:8085"
 
 
-def test_compose_smoke_wires_gateway_hermes_and_connectors() -> None:
+def test_compose_smoke_wires_gateway_diagnosis_and_connectors() -> None:
     compose = yaml.safe_load(Path("docker-compose.services.yml").read_text(encoding="utf-8"))
     services = compose["services"]
 
     assert services["gateway"]["build"]["target"] == "gateway"
     assert services["connector"]["build"]["target"] == "connectors"
-    assert services["hermes"]["build"]["target"] == "hermes-smoke"
-    assert services["smoke"]["build"]["target"] == "hermes-smoke"
+    assert services["diagnosis"]["build"]["target"] == "diagnosis-smoke"
+    assert services["smoke"]["build"]["target"] == "diagnosis-smoke"
     assert services["smoke"]["command"] == ["python3", "-m", "runtime.service_mesh_smoke"]
     assert services["gateway"]["environment"]["AIOPS_CONNECTOR_URL"] == "http://connector:8081"
-    assert services["gateway"]["environment"]["AIOPS_HERMES_URL"] == "http://hermes:8082"
-    assert services["hermes"]["environment"]["AIOPS_GATEWAY_URL"] == "http://gateway:8080"
-    assert services["gateway"]["environment"]["AIOPS_GATEWAY_WRITEBACK_SECRET"]
-    assert (
-        services["gateway"]["environment"]["AIOPS_GATEWAY_WRITEBACK_SECRET"]
-        == services["hermes"]["environment"]["AIOPS_GATEWAY_WRITEBACK_SECRET"]
-        == services["smoke"]["environment"]["AIOPS_GATEWAY_WRITEBACK_SECRET"]
+    assert services["gateway"]["environment"]["AIOPS_DIAGNOSIS_URL"] == "http://diagnosis:8082"
+    assert services["diagnosis"]["environment"]["AIOPS_GATEWAY_URL"] == "http://gateway:8080"
+    assert services["diagnosis"]["environment"]["AIOPS_DATA_DIR"] == "/tmp"
+    assert all(
+        "AIOPS_GATEWAY_WRITEBACK_SECRET" not in service.get("environment", {})
+        and "AIOPS_GATEWAY_SERVICE_TOKEN" not in service.get("environment", {})
+        for service in services.values()
     )
 
 
@@ -203,6 +235,7 @@ def test_ci_matrix_builds_observability_mcp_targets() -> None:
     assert by_name["mcp-topology"]["target"] == "mcp-topology"
     assert by_name["mcp-topology"]["image"] == "timelessmao/aiops-mcp-topology"
     assert by_name["mcp-topology"]["tag-prefix"] == ""
+    assert "console-web" not in by_name
     assert all(service["image"] != "timelessmao/hub" for service in services)
 
     smoke_step = next(
@@ -212,12 +245,14 @@ def test_ci_matrix_builds_observability_mcp_targets() -> None:
     )
     assert 'SERVICE_NAME="${{ matrix.service.name }}"' in smoke_step["run"]
     assert "-m runtime.service_image_smoke" in smoke_step["run"]
+    assert "if" not in smoke_step
+    assert all(step.get("name") != "Run console web smoke" for step in workflow["jobs"]["build-service-images"]["steps"])
 
 
 def test_split_service_entrypoints_forward_explicit_commands() -> None:
     for script in (
         "deploy/entrypoint-gateway.sh",
-        "deploy/entrypoint-hermes.sh",
+        "deploy/entrypoint-diagnosis.sh",
         "deploy/entrypoint-connector.sh",
         "deploy/entrypoint-mcp-prometheus.sh",
         "deploy/entrypoint-mcp-loki.sh",
@@ -242,13 +277,13 @@ def test_gateway_entrypoint_sets_alertmanager_handoff_defaults(tmp_path: Path) -
     script = wrapper_dir / "python3"
     script.write_text(
         "#!/usr/bin/env bash\n"
-        f"printf '%s\\n' \"$AIOPS_CONNECTOR_URL\" \"$AIOPS_HERMES_URL\" \"$AIOPS_HERMES_DIAGNOSIS_PATH\" > {log_path}\n",
+        f"printf '%s\\n' \"$AIOPS_CONNECTOR_URL\" \"$AIOPS_DIAGNOSIS_URL\" \"$AIOPS_DIAGNOSIS_PATH\" > {log_path}\n",
         encoding="utf-8",
     )
     script.chmod(0o755)
 
     env = os.environ.copy()
-    for name in ("AIOPS_CONNECTOR_URL", "AIOPS_HERMES_URL", "AIOPS_HERMES_DIAGNOSIS_PATH"):
+    for name in ("AIOPS_CONNECTOR_URL", "AIOPS_DIAGNOSIS_URL", "AIOPS_DIAGNOSIS_PATH"):
         env.pop(name, None)
     env["PATH"] = f"{wrapper_dir}:{env['PATH']}"
 
@@ -262,19 +297,22 @@ def test_gateway_entrypoint_sets_alertmanager_handoff_defaults(tmp_path: Path) -
 
     assert log_path.read_text(encoding="utf-8").splitlines() == [
         "http://connector:8081",
-        "http://hermes:8082",
+        "http://diagnosis:8082",
         "/diagnosis/sessions",
     ]
 
 
-def test_gateway_and_connector_smoke_connectivity() -> None:
+def test_gateway_and_connector_smoke_connectivity(tmp_path: Path) -> None:
     gateway = _start(
         "apps.aiops_k8s_gateway.main",
         "--host",
         "127.0.0.1",
         "--port",
         "18080",
-        env={"AIOPS_CONNECTOR_URL": "http://127.0.0.1:18081"},
+        env={
+            "AIOPS_CONNECTOR_URL": "http://127.0.0.1:18081",
+            "AIOPS_DATA_DIR": str(tmp_path / "gateway"),
+        },
     )
     connector = _start(
         "apps.cluster_connector.main",
@@ -284,6 +322,7 @@ def test_gateway_and_connector_smoke_connectivity() -> None:
         "18081",
         env={
             "AIOPS_GATEWAY_URL": "http://127.0.0.1:18080",
+            "AIOPS_DATA_DIR": str(tmp_path / "connector"),
             "AIOPS_CONNECTOR_ID": "connector-test",
             "AIOPS_CLUSTER_ID": "cluster-test",
             "AIOPS_NAMESPACE_SCOPE": "default,kube-system",
@@ -304,28 +343,32 @@ def test_gateway_and_connector_smoke_connectivity() -> None:
                 process.kill()
 
 
-def test_hermes_smoke_connectivity_to_gateway() -> None:
+def test_diagnosis_smoke_connectivity_to_gateway(tmp_path: Path) -> None:
     gateway = _start(
         "apps.aiops_k8s_gateway.main",
         "--host",
         "127.0.0.1",
         "--port",
         "18082",
+        env={"AIOPS_DATA_DIR": str(tmp_path / "gateway")},
     )
-    hermes = _start(
-        "hermes.service_main",
+    diagnosis = _start(
+        "diagnosis_service.service_main",
         "--host",
         "127.0.0.1",
         "--port",
         "18083",
-        env={"AIOPS_GATEWAY_URL": "http://127.0.0.1:18082"},
+        env={
+            "AIOPS_GATEWAY_URL": "http://127.0.0.1:18082",
+            "AIOPS_DATA_DIR": str(tmp_path / "diagnosis"),
+        },
     )
     try:
         assert _wait_json("http://127.0.0.1:18082/healthz")["status"] == "ok"
         assert _wait_json("http://127.0.0.1:18083/healthz")["status"] == "ok"
         assert _wait_json("http://127.0.0.1:18083/connectivity/gateway")["status"] == "ok"
     finally:
-        for process in (hermes, gateway):
+        for process in (diagnosis, gateway):
             process.terminate()
             try:
                 process.wait(timeout=5)

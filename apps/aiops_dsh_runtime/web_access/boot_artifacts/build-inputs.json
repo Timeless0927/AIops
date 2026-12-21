@@ -1,0 +1,31 @@
+{
+  "typescript": "6.0.3",
+  "tsdown": "0.22.2",
+  "source_files": {
+    "packages/client/modules/src/client/manifest.ts": "dca304d22bda0d467b47dba653d245eaf335f3b225af24decd8a294e91840c6b",
+    "packages/client/tsdown.client.ts": "97e5a2e3097b7a13bd1335c52a94f0f7269f5361a6120da709ec815c243e621e",
+    "packages/client/web/package.json": "92eb6ea55c76365db9c79adfb334cb65bd679b61b90bfc14e2d96624b9cc159a",
+    "packages/client/web/src/apply-injections.ts": "09b79b2f71877da4dbfb0c9eb1110c286a4bfc722d92e1691bb90bd1656f9d5c",
+    "packages/client/web/src/base.css": "dfaaf04e7498017ef406269ec28b5981566cb07b48eadc0ab92dac48ecbf7a6e",
+    "packages/client/web/src/boot-client.ts": "ef375ca902613e24f96b18cc92a199734f4268b3215fa67e7520c3b6cbf41d8e",
+    "packages/client/web/src/boot-page.module.css": "0e8312489cf10b6d0c1e4d9298137ffd3bf6d65c74ca1d4a06c4c430bfda8d4b",
+    "packages/client/web/src/boot-page.ts": "6a25433fd9db125253a0c80973ec55962f2a890b1f8a551da118a41d0e275dec",
+    "packages/client/web/src/boot.ts": "7af3f9c61dc45880e31a4b8bc4c5a0ba58810fcf56dc61eb00a552ad57fddfde",
+    "packages/client/web/src/css-modules.d.ts": "e28410d74a0d763364c04fa690c2ca2202ad3019c74f8f5205e8dc6cba69c02f",
+    "packages/client/web/src/index.ts": "96af028198576d59bfe4694222869c1b274400d470e9a9263fa4b22b47c657ad",
+    "packages/client/web/src/loader-status.ts": "030f657975cefa65ad44a735170c2894a9d1a8f545a867e84af22eb8cf442a8c",
+    "packages/client/web/src/mount.ts": "45b6e01d0872c3b2b568415425d1e0794e58aee891fa6c6bf5d4e5ac36be8801",
+    "packages/client/web/src/platform.ts": "5d76ea268c94a98d5938623a1928211862861700db177ec088dc66110871a079",
+    "packages/client/web/src/seed.ts": "a0210555bcda36e644de6311736fa76dd0377c5d6de6b7be71f8b135e3302ba6",
+    "packages/client/web/src/window-drag/recall.ts": "392014d25beab1e9283ca63de2eda43650f86244f69b06b637b744c4fb2293d7",
+    "packages/client/web/src/window-drag/regions.ts": "a7b692266e357b5876e5a5561b16843f85f35de8dd78c5a2061ef14df1f1880b",
+    "packages/client/web/tsconfig.json": "cbf6fe3a3414503da5232e4a2a1b5052761d8a604244c2cf4be7b25db7e3d68b",
+    "packages/client/web/tsdown.config.ts": "3168fcabff251c091683c71197cf34ccc5bc6d98d445e2816916ed662952fdb6",
+    "scripts/bundle-input-isolation.ts": "0db3fdd8971a26ec35ede549d75e666d2ae0a38d7f0aa830bf93a2a90c7093f5",
+    "scripts/client-build-environment.ts": "f87c28255e90c013fe5e2c2655eff791eef1f69df9cbd534d4d6d08fff20c7b1",
+    "scripts/experimental-package-policy.ts": "89a953e5dadde9f29391ed532e85fe9d64fdb770dfbf4a86e648d76ec92bdb57",
+    "tsconfig.base.client.json": "117086f80fc5558dd6d01d24cd7dfe7b495df8757dff402021218fa64605961e",
+    "tsconfig.base.json": "5c43c1a82cc6eac83bbe9f73637144205e6560155346d9ff506d662f7ea8ca7e"
+  },
+  "semantic_typecheck": false
+}

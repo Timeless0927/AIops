@@ -1,6 +1,7 @@
 .git
 .git/
 .github
+.scratch
 .agents
 .codex
 .pytest_cache

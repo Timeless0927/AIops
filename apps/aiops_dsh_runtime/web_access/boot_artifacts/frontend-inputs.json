@@ -1,0 +1,41 @@
+{
+  "source_files": {
+    "apps/web/package.json": "ef3ce8ab4850899e84f1461e61d8ffa3cd80b09def3cef1fdc327e6fdf96d729",
+    "apps/web/index.html": "3ace2fdb342872c40fba22d56fa52441cebdb6227711eb4c19c0818e138c51d2",
+    "apps/web/src/main.ts": "fde2d8134e55b2f463c19453e255bb64fda2e46380ff405b6a6d27f1398e208c",
+    "apps/web/src/node-module-stub.ts": "cf0eac2a050ca8392fab190a648f5b0c359a3b2aa5b819ec26e901900c4a532e",
+    "apps/web/vite.config.ts": "121dba28f227a42cb2352ce9650f163ec22144b565e8139f67ff93ea0ed571ae",
+    "apps/web/katex-fonts.ts": "f004672101d3cd7386717b5c887c89d3d00312ef365a06f876c25e6e23b0bfaa",
+    "apps/web/product-isolation.ts": "ac0c91c4aea898a82315422ceb9fdc35b15da3c04686c8b523a5a95e855115c4",
+    "scripts/client-build-environment.ts": "f87c28255e90c013fe5e2c2655eff791eef1f69df9cbd534d4d6d08fff20c7b1",
+    "scripts/web-product-bundle-isolation.ts": "5da8c2d324c1167cc001b39e56d2002e58d55882db909f18b45ea3df50d82a1f",
+    "scripts/bundle-input-isolation.ts": "0db3fdd8971a26ec35ede549d75e666d2ae0a38d7f0aa830bf93a2a90c7093f5",
+    "scripts/experimental-package-policy.ts": "89a953e5dadde9f29391ed532e85fe9d64fdb770dfbf4a86e648d76ec92bdb57",
+    "packages/client/ui-theme/src/styles/Montserrat-OFL.txt": "861d64229728cd65a98d119612c12769582574d1a092f0b63c8b0fd474e7065f"
+  },
+  "frontend_lock_sha256": "4cbd59541ec222a509eb1d55216673fcd15b02ecf7d207f5ac0b12a64ab80ab2",
+  "web_output_files": {
+    "README.zh.md": "186ef7e36c90b4834be9eadef8abc9b83a0844d5038f45d37ae2bcfeb06a8715",
+    "LICENSE": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be",
+    "README.md": "b3c006c8ec599e679b8452e193ba07c03d4c0b8104647b18219ab385ef973580",
+    "package.json": "087dab51fd3d125bb3f015c2f463f275b81ad31caedcedd85c5e12e67c3fd061",
+    "README.i18n.yaml": "59e2946e2aea031f8fab05f83827fd2cae6c585d28ff17b4913ae4d45e5691d2",
+    "lib/apply-injections.js": "c019115f387f615a9d61644af7dafa7f69620ea745959e80130e7c28d866d617",
+    "lib/index.js": "f7dd732f600429ed7906e8c90c46f4d0e3592deee93af25c1671320a414dc9ea",
+    "lib/boot-page.module.css": "0e8312489cf10b6d0c1e4d9298137ffd3bf6d65c74ca1d4a06c4c430bfda8d4b",
+    "lib/base.css": "dfaaf04e7498017ef406269ec28b5981566cb07b48eadc0ab92dac48ecbf7a6e",
+    "lib/types/boot.d.ts": "ba3e961bd2564c069b5056b0272e045318129eb0413315d380a91cb5620e7880",
+    "lib/types/apply-injections.d.ts": "a0e6aedbf11b9416c6dbe109633ccff0bb340ea78b977f73e4dc6779bc731666",
+    "lib/types/mount.d.ts": "d2a6d688e011c5d77c0b5fdc5b36d8dd1195a3743e92e496941baaf06285aa50",
+    "lib/types/boot-client.d.ts": "33556f8f244a6f3b5474f6f0cad7ba9de0501a658911478a621d0ebd1cb8685a",
+    "lib/types/platform.d.ts": "aa90834c0b7b7157fad4eef4a6d91bee398f7b9fbdfcdf4079e1bfec49d9f6a9",
+    "lib/types/boot-page.d.ts": "3aaa9763fd14ebb5a6c871748a106b3922dee7f205646bbb2c19aaac63daed41",
+    "lib/types/index.d.ts": "6e0e51e1340676261fbcb947156e9bb32548a944022889e42b427382d6b8d01f",
+    "lib/types/loader-status.d.ts": "4a80b25ca88b23c96f9a129ed0906daa1b111442ab58a7c91bcfaf3c63f02086",
+    "lib/types/seed.d.ts": "a98bbedc02a04b0de3e73c5ec06cbbbf0c1ad48894009fee8a6060fde69a8c79",
+    "lib/types/window-drag/regions.d.ts": "b6eff5ec57473099833ee8a6f339cf476054defa45627b89b4b67a4165819e0b",
+    "lib/types/window-drag/recall.d.ts": "08ae374abc56cf08ccd27e59ccc09eaffcf5dbbdfd1dbb2a57dae4a6a5e559ea"
+  },
+  "vite": "6.4.3",
+  "publication_scope": "official files exclude preview worker and source maps"
+}

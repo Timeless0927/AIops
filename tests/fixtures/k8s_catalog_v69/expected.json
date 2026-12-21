@@ -1,0 +1,127 @@
+{
+  "source_commit": "c82aabb",
+  "schema_version": 69,
+  "now": 1792972800.0,
+  "actor_id": "usr-1",
+  "username": "alice",
+  "samples": {
+    "live": {
+      "target_id": "target-00000000000000000000000000000007",
+      "chat_id": "0000000000000000000000000000000d",
+      "investigation_id": "investigation-00000000000000000000000000000014",
+      "frozen": {
+        "value": {
+          "deployment_target_id": "target-00000000000000000000000000000007",
+          "cluster_id": "cluster-test",
+          "namespace": "shop",
+          "workload_kind": "Deployment",
+          "workload_name": "checkout",
+          "service_id": "service-00000000000000000000000000000006",
+          "team_id": "team-4",
+          "binding_id": "binding-00000000000000000000000000000008",
+          "binding_revision": 1
+        },
+        "types": {
+          "deployment_target_id": "str",
+          "cluster_id": "str",
+          "namespace": "str",
+          "workload_kind": "str",
+          "workload_name": "str",
+          "service_id": "str",
+          "team_id": "str",
+          "binding_id": "str",
+          "binding_revision": "int"
+        },
+        "canonical_utf8": "{\"binding_id\":\"binding-00000000000000000000000000000008\",\"binding_revision\":1,\"cluster_id\":\"cluster-test\",\"deployment_target_id\":\"target-00000000000000000000000000000007\",\"namespace\":\"shop\",\"service_id\":\"service-00000000000000000000000000000006\",\"team_id\":\"team-4\",\"workload_kind\":\"Deployment\",\"workload_name\":\"checkout\"}",
+        "sha256": "a2b2eb80105cfdf28f258bc82ec7f5179be39800576c5455b9fd8a545a199108"
+      },
+      "current": {
+        "value": {
+          "deployment_target_id": "target-00000000000000000000000000000007",
+          "cluster_id": "cluster-test",
+          "namespace": "shop",
+          "workload_kind": "Deployment",
+          "workload_name": "checkout",
+          "service_id": "service-00000000000000000000000000000006",
+          "team_id": "team-4",
+          "binding_id": "binding-00000000000000000000000000000008",
+          "binding_revision": 1
+        },
+        "types": {
+          "deployment_target_id": "str",
+          "cluster_id": "str",
+          "namespace": "str",
+          "workload_kind": "str",
+          "workload_name": "str",
+          "service_id": "str",
+          "team_id": "str",
+          "binding_id": "str",
+          "binding_revision": "int"
+        },
+        "canonical_utf8": "{\"binding_id\":\"binding-00000000000000000000000000000008\",\"binding_revision\":1,\"cluster_id\":\"cluster-test\",\"deployment_target_id\":\"target-00000000000000000000000000000007\",\"namespace\":\"shop\",\"service_id\":\"service-00000000000000000000000000000006\",\"team_id\":\"team-4\",\"workload_kind\":\"Deployment\",\"workload_name\":\"checkout\"}",
+        "sha256": "a2b2eb80105cfdf28f258bc82ec7f5179be39800576c5455b9fd8a545a199108"
+      },
+      "chat_outcome": "authorized",
+      "alert_outcome": "authorized"
+    },
+    "stale-rebind": {
+      "target_id": "target-0000000000000000000000000000000b",
+      "chat_id": "00000000000000000000000000000018",
+      "investigation_id": "investigation-0000000000000000000000000000001f",
+      "frozen": {
+        "value": {
+          "deployment_target_id": "target-0000000000000000000000000000000b",
+          "cluster_id": "cluster-test",
+          "namespace": "shop",
+          "workload_kind": "Deployment",
+          "workload_name": "checkout-stale",
+          "service_id": "service-00000000000000000000000000000006",
+          "team_id": "team-4",
+          "binding_id": "binding-0000000000000000000000000000000c",
+          "binding_revision": 1
+        },
+        "types": {
+          "deployment_target_id": "str",
+          "cluster_id": "str",
+          "namespace": "str",
+          "workload_kind": "str",
+          "workload_name": "str",
+          "service_id": "str",
+          "team_id": "str",
+          "binding_id": "str",
+          "binding_revision": "int"
+        },
+        "canonical_utf8": "{\"binding_id\":\"binding-0000000000000000000000000000000c\",\"binding_revision\":1,\"cluster_id\":\"cluster-test\",\"deployment_target_id\":\"target-0000000000000000000000000000000b\",\"namespace\":\"shop\",\"service_id\":\"service-00000000000000000000000000000006\",\"team_id\":\"team-4\",\"workload_kind\":\"Deployment\",\"workload_name\":\"checkout-stale\"}",
+        "sha256": "0e9b2e139897967e36005a1173044f7373ec1ca61b3e53971fe72551cce54564"
+      },
+      "current": {
+        "value": {
+          "deployment_target_id": "target-0000000000000000000000000000000b",
+          "cluster_id": "cluster-test",
+          "namespace": "shop",
+          "workload_kind": "Deployment",
+          "workload_name": "checkout-stale",
+          "service_id": "service-00000000000000000000000000000023",
+          "team_id": "team-9",
+          "binding_id": "binding-0000000000000000000000000000000c",
+          "binding_revision": 2
+        },
+        "types": {
+          "deployment_target_id": "str",
+          "cluster_id": "str",
+          "namespace": "str",
+          "workload_kind": "str",
+          "workload_name": "str",
+          "service_id": "str",
+          "team_id": "str",
+          "binding_id": "str",
+          "binding_revision": "int"
+        },
+        "canonical_utf8": "{\"binding_id\":\"binding-0000000000000000000000000000000c\",\"binding_revision\":2,\"cluster_id\":\"cluster-test\",\"deployment_target_id\":\"target-0000000000000000000000000000000b\",\"namespace\":\"shop\",\"service_id\":\"service-00000000000000000000000000000023\",\"team_id\":\"team-9\",\"workload_kind\":\"Deployment\",\"workload_name\":\"checkout-stale\"}",
+        "sha256": "b7e2db5da487254c55bbe26923082819a5dfdb86bc2df4bfe4bac4fe1e24025d"
+      },
+      "chat_outcome": "scope_changed",
+      "alert_outcome": "scope_changed"
+    }
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "name": "@aiops/dsh-attachments",
+  "version": "0.0.1",
+  "type": "module",
+  "exports": {".": "./index.mjs", "./client": "./client.js"},
+  "dsh": {"client": {"platform": "web", "external": [], "inject": ["@aiops/dsh-scoped-connection", "@deepseek-ai/dsh-client-ui-conversation", "@deepseek-ai/dsh-client-ui-sidebar-right"]}}
+}

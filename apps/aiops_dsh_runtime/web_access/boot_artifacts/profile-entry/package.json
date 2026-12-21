@@ -1,0 +1,6 @@
+{
+  "name": "@aiops/dsh-web-boot",
+  "version": "0.0.1",
+  "type": "module",
+  "exports": {".": "./index.mjs"}
+}

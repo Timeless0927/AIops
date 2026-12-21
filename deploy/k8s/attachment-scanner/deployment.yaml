@@ -1,0 +1,64 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aiops-chat-attachment-scanner
+  namespace: aiops
+  labels:
+    app.kubernetes.io/name: aiops-chat-attachment-scanner
+    app.kubernetes.io/part-of: aiops-sre-agent
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: aiops-chat-attachment-scanner
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: aiops-chat-attachment-scanner
+        app.kubernetes.io/part-of: aiops-sre-agent
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: scanner
+          image: docker.m.daocloud.io/clamav/clamav@sha256:4de20bd9ab45a4b763c5412b769217ef5082572ebc8a63aff1a77943419e5dd8
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 3310
+              name: clamav
+          env:
+            - name: CLAMD_CONF_TCPAddr
+              value: "0.0.0.0"
+            - name: CLAMD_CONF_FailIfCvdOlderThan
+              value: "7"
+          volumeMounts:
+            - name: signatures
+              mountPath: /var/lib/clamav
+          startupProbe:
+            exec:
+              command: ["/bin/sh", "-ec", 'test "$(printf "PING\n" | nc -w 2 127.0.0.1 3310)" = PONG']
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 60
+          readinessProbe:
+            exec:
+              command: ["/bin/sh", "-ec", 'test "$(printf "PING\n" | nc -w 2 127.0.0.1 3310)" = PONG']
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            exec:
+              command: ["/bin/sh", "-ec", 'test "$(printf "PING\n" | nc -w 2 127.0.0.1 3310)" = PONG']
+            periodSeconds: 30
+            timeoutSeconds: 3
+          resources:
+            requests:
+              cpu: 250m
+              memory: 1Gi
+              ephemeral-storage: 256Mi
+            limits:
+              cpu: "2"
+              memory: 2Gi
+              ephemeral-storage: 1Gi
+      volumes:
+        - name: signatures
+          emptyDir:
+            sizeLimit: 512Mi

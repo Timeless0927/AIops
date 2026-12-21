@@ -1,0 +1,8 @@
+{
+  "package": "@deepseek-ai/dsh-api-session-controller",
+  "version": "0.2.1-rc.2",
+  "source_commit": "332895e",
+  "tarball_sha256": "abf9c880844aa2b6f1a49d1e655ee4d61e8f36e3cb8626acef094d7b4c455e6c",
+  "lib_sha256": "a9801acb577b03053c5d5a3191ff555c5f1d791d0acddec113bea4511e33b386",
+  "patched_sha256": "a38a53feb0672e4ef0c98379cd439dfa01e6b5afca33b7abc73987396fb8ec5c"
+}

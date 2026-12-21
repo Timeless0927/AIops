@@ -1,0 +1,8 @@
+{
+  "package": "@deepseek-ai/dsh-api-gateway",
+  "version": "0.2.1-rc.2",
+  "source_commit": "332895e",
+  "tarball_sha256": "044e67efcbe461de80f0c4eee5aa8cd8917ceafc4b8beda0324c0eb420947928",
+  "lib_sha256": "4fbe460fec585ebc2cf2887261f6c33f024081a539d9fb5d6557a9002324b23f",
+  "patched_sha256": "af0d81383b13f8b7fe01bd5a9052e3d111c49c6e439bec5d5e0a6fd1dc4a1997"
+}

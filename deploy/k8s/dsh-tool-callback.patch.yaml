@@ -1,0 +1,34 @@
+# Strategic merge patch for the existing Gateway Deployment. Not in a kustomization.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aiops-gateway
+spec:
+  template:
+    spec:
+      containers:
+        - name: gateway
+          ports:
+            - {containerPort: 8443, name: dsh-tools}
+          env:
+            - {name: AIOPS_DSH_TOOL_PROXY_ENABLED, value: 'false'}
+            - {name: AIOPS_GATEWAY_TOOL_CALLBACK_PORT, value: '8443'}
+            - {name: AIOPS_GATEWAY_TOOL_CALLBACK_TLS_CERT, value: /dsh-tool-callback-tls/tls.crt}
+            - {name: AIOPS_GATEWAY_TOOL_CALLBACK_TLS_KEY, value: /dsh-tool-callback-tls/tls.key}
+            - name: AIOPS_DSH_TOOL_CALLBACK_KEYS
+              valueFrom:
+                configMapKeyRef:
+                  name: aiops-dsh-tool-callback-public
+                  key: verification-keys.json
+                  optional: true
+          volumeMounts:
+            - {name: dsh-tool-callback-tls, mountPath: /dsh-tool-callback-tls, readOnly: true}
+      volumes:
+        - name: dsh-tool-callback-tls
+          secret:
+            secretName: aiops-gateway-tool-callback-tls
+            optional: true
+            defaultMode: 0400
+            items:
+              - {key: tls.crt, path: tls.crt}
+              - {key: tls.key, path: tls.key}

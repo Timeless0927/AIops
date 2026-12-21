@@ -1,0 +1,862 @@
+--- a/packages/api/session-controller/src/client/contract/sessions.ts
++++ b/packages/api/session-controller/src/client/contract/sessions.ts
+@@ -5,6 +5,8 @@
+  * explicit act of widening what features may do to the sessions domain.
+  */
+ import type { Context } from '@deepseek-ai/cordis'
++import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
++import type { SessionRemotes } from '../sessions/remotes.ts'
+ import type { SubagentAddress } from '@deepseek-ai/dsh-subagent/client'
+ import type { SessionId } from '@deepseek-ai/dsh-session/types'
+ import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
+@@ -18,15 +20,30 @@
+ 
+ export type { AgentContext } from '../scope.ts'
+ 
++/** Stable per-scope transport; reconnects keep this identity. */
++export type SessionConnectionRemote = SessionRemotes
++
++export interface SessionConnectionLease {
++  readonly remote: SessionConnectionRemote
++  readonly connection: ConnectionHandle
++  readonly ready: Promise<void>
++  dispose(): void | Promise<void>
++}
++
++export type SessionConnectionFactory = (options: {
++  readonly sessionId: SessionId
++  readonly ctx: Context
++}) => SessionConnectionLease | Promise<SessionConnectionLease>
++
+ /** Known Session identity or durable direct-parent subagent address; an address owns no lifetime. */
+ export type SessionTarget = SessionId | SubagentAddress
+ 
+ /** One independent use of an exact Client generation, without Host Agent ownership. */
+ export interface SessionReference extends Disposable {
+   readonly sessionId: SessionId
+-  /** Shared binding; access fails after reference release or generation disposal. */
++  /** Shared binding; routed references also reject access until their own ready settles. */
+   readonly binding: SessionBinding
+-  /** This reference's cancellable wait for the shared initial `Session.open()` attempt to settle. */
++  /** Normal references await lease readiness and opening; Agent references await assembly only. */
+   readonly ready: Promise<SessionBinding>
+   /** Release once; the final reference starts local scope and history teardown. */
+   release(): void
+@@ -47,6 +64,8 @@
+ 
+ /** The sessions-service face injected as `ctx.sessions`. */
+ export interface ISessions {
++  /** Install once before the first local Session is materialized. */
++  setConnectionFactory(factory: SessionConnectionFactory): void
+   /** Host catalog and local reference-source counts; navigation belongs to view owners. */
+   readonly list: ObservableSnapshot<SessionListState>
+   /**
+--- a/packages/api/session-controller/src/client/index.ts
++++ b/packages/api/session-controller/src/client/index.ts
+@@ -35,6 +35,7 @@
+   SessionProjectionSnapshot,
+ } from './sessions/manager.ts'
+ export type { Session } from './sessions/session.ts'
++export type { SessionRemotes as SessionConnectionRemote } from './sessions/remotes.ts'
+ export type {
+   ProjectionsBaseline,
+   ProjectionValueStore,
+@@ -50,7 +51,7 @@
+   SubmissionHandle,
+ } from './contract/session.ts'
+ export type {
+-  ISessions, SessionReference, SessionRetainInfo, SessionRetainOptions, SessionTarget,
++  ISessions, SessionConnectionFactory, SessionConnectionLease, SessionReference, SessionRetainInfo, SessionRetainOptions, SessionTarget,
+ } from './contract/sessions.ts'
+ export { MutableSessionEventSource } from './contract/events.ts'
+ export type {
+@@ -95,7 +96,7 @@
+ }
+ 
+ /** Required Remote and Context projection services. */
+-export const inject = [
++export const inject: string[] = [
+   'connection',
+   'fileUpload',
+   'typert',
+@@ -142,7 +143,19 @@
+     identity: candidate => sessions.sessionOf(candidate)?.sessionId,
+     resolve: (sessionId) => {
+       const reference = sessions.retainAgentScope(sessionId)
+-      return typertOwnedValue(reference.binding.ctx, () => { reference.release() })
++      const owned = () => typertOwnedValue(reference.binding.ctx, () => { reference.release() })
++      // Only this reference's getter establishes readiness; another reference
++      // may already have published the shared binding. Default bindings stay synchronous.
++      try { return owned() } catch (error: unknown) {
++        if (!(error instanceof Error) || error.message !== 'Session reference is not ready') {
++          reference.release()
++          throw error
++        }
++      }
++      return reference.ready.then(owned).catch((error: unknown) => {
++        reference.release()
++        throw error
++      })
+     },
+   })
+   ctx.effect(() => async () => { await control.dispose() }, 'session-controller.client.control')
+--- a/packages/api/session-controller/src/client/sessions/service.ts
++++ b/packages/api/session-controller/src/client/sessions/service.ts
+@@ -13,7 +13,7 @@
+ import type { SessionEventSource } from '../contract/events.ts'
+ import type { SessionFace } from '../contract/session.ts'
+ import type {
+-  AgentContext, ISessions, SessionReference, SessionRetainInfo, SessionRetainOptions, SessionTarget,
++  AgentContext, ISessions, SessionConnectionFactory, SessionConnectionLease, SessionReference, SessionRetainInfo, SessionRetainOptions, SessionTarget,
+ } from '../contract/sessions.ts'
+ import type { SessionReferenceSource } from '../index.ts'
+ import { createScope, scopeIdentityOf, scopeOf as scopeTagOf } from '../scope.ts'
+@@ -22,6 +22,7 @@
+ import type { SessionListPhase, SessionSearchResultItem, SessionProjectionSnapshot } from './manager.ts'
+ import type { Session } from './session.ts'
+ import type { SessionListEntry } from './lineage.ts'
++import { createSessionControlStream } from '../transport.ts'
+ 
+ /** Session list row projected from the host list RPC plus live stream increments. */
+ export interface SessionSummary {
+@@ -154,10 +155,20 @@
+ interface ScopeRecord {
+   fiber: Fiber
+   ctx: AgentContext
+-  binding: SessionBinding
+-  session: Session
++  binding?: SessionBinding
++  session?: Session
++  routed: boolean
++  published: boolean
++  materialization?: Promise<void>
++  factoryTask?: Promise<SessionConnectionLease>
+   retention: SessionRetainInfo
+   live: boolean
++  lease?: SessionConnectionLease
++  opening?: Promise<void>
++  cancelled: AbortController
++  stop: Array<() => void>
++  control?: ReturnType<typeof createSessionControlStream>
++  cleanup?: Promise<void>
+ }
+ 
+ interface RetentionObserver {
+@@ -181,9 +192,10 @@
+ }
+ 
+ class ClientSessionReference implements SessionReference {
++  private available = false
+   private readonly released = new AbortController()
+   private readonly readiness = Promise.withResolvers<SessionBinding>()
+-  readonly ready = this.readiness.promise
++  readonly ready: Promise<SessionBinding> = this.readiness.promise
+ 
+   constructor(
+     readonly sessionId: SessionId,
+@@ -195,6 +207,7 @@
+ 
+   get binding(): SessionBinding {
+     if (this.record === undefined || !this.record.live) throw new Error(`Session reference "${this.sessionId}" is released`)
++    if (this.record.binding === undefined || (this.record.routed && !this.available)) throw new Error('Session reference is not ready')
+     return this.record.binding
+   }
+ 
+@@ -206,12 +219,16 @@
+       () => {
+         try {
+           waitSignal.throwIfAborted()
++          this.available = true
+           this.readiness.resolve(this.binding)
+         } catch (error: unknown) {
+           this.readiness.reject(error)
+         }
+       },
+-      (error: unknown) => { this.readiness.reject(error) },
++      (error: unknown) => {
++        this.readiness.reject(error)
++        if (signal?.aborted) this.release()
++      },
+     )
+   }
+ 
+@@ -248,7 +265,16 @@
+   private readonly retainObservers = new Map<SessionId, RetentionObserver>()
+   private readonly scopeDrops = new Set<Promise<void>>()
+   private closed = false
++  private connectionFactory: SessionConnectionFactory | undefined
++  private materialized = false
+ 
++  setConnectionFactory(factory: SessionConnectionFactory): void {
++    if (this.closed || this.connectionFactory !== undefined || this.materialized) {
++      throw new Error('Session connection factory must be installed once before materialization')
++    }
++    this.connectionFactory = factory
++  }
++
+   /**
+    * @param ctx - client root context (scope fibers mount under it).
+    * @param remote - generated Remote namespaces shared with every Session.
+@@ -266,18 +292,9 @@
+       this.closed = true
+       disposeManagerProjection()
+       const scopes = [...this.scopes]
+-      this.scopes.clear()
+-      for (const [, record] of scopes) {
+-        record.live = false
+-        record.session.unbindScope()
+-      }
+-      const managerDisposal = this.manager.dispose()
+-      for (const [id, record] of scopes) {
+-        this.startScopeDrop(id, record)
+-        this.publishRetention(id)
+-      }
++      for (const [id, record] of scopes) this.retireScope(id, record)
+       await this.drainScopeDrops()
+-      await managerDisposal
++      await this.manager.dispose()
+     }, 'session-controller.client.sessions')
+     rootCtx.reflect.provide('sessions', this, undefined)
+   }
+@@ -289,7 +306,24 @@
+     const id = this.manager.resolveTarget(target)
+     const reference = this.retainScope(id, source)
+     try {
+-      reference.attachOpening(this.manager.get(id).open(), signal)
++      const record = this.scopes.get(id)!
++      if (!record.routed) reference.attachOpening(record.session!.open(), signal)
++      else {
++        record.opening ??= waitForOpen(record.materialization!, record.cancelled.signal).then(async () => {
++          await waitForOpen(record.lease!.ready, record.cancelled.signal)
++          if (!record.live) throw new Error('Session scope is released')
++          this.connectScope(id, record)
++          await record.session!.open()
++          record.cancelled.signal.throwIfAborted()
++          record.published = true
++          this.projectList()
++        }).catch((error: unknown) => {
++          record.cancelled.abort(error)
++          this.retireScope(id, record)
++          throw error
++        })
++        reference.attachOpening(record.opening, signal)
++      }
+       return reference
+     } catch (error) {
+       reference.release()
+@@ -488,7 +522,8 @@
+    * @returns the scoped Context, or undefined without a retained generation.
+    */
+   scope(id: SessionId): AgentContext | undefined {
+-    return this.scopes.get(id)?.ctx
++    const record = this.scopes.get(id)
++    return record?.published ? record.ctx : undefined
+   }
+ 
+   /**
+@@ -498,7 +533,15 @@
+    */
+   retainAgentScope(id: SessionId): SessionReference {
+     if (this.closed) throw new Error('Session Controller is disposed')
+-    return this.retainScope(id, 'gateway')
++    const reference = this.retainScope(id, 'gateway')
++    const record = this.scopes.get(id)!
++    const assembled = record.routed ? waitForOpen(record.materialization!, record.cancelled.signal).then(() => {
++      record.cancelled.signal.throwIfAborted()
++      record.published = true
++      this.projectList()
++    }) : Promise.resolve()
++    reference.attachOpening(assembled)
++    return reference
+   }
+ 
+   /**
+@@ -526,8 +569,8 @@
+     const id = scopeTagOf(ctx)
+     if (id === undefined) return undefined
+     const record = this.scopes.get(id)
+-    return record !== undefined && scopeIdentityOf(record.ctx) === scopeIdentityOf(ctx)
+-      ? record.binding.session
++    return record?.published && scopeIdentityOf(record.ctx) === scopeIdentityOf(ctx)
++      ? record.binding?.session
+       : undefined
+   }
+ 
+@@ -537,7 +580,8 @@
+    * @returns the live binding, or undefined without a retained generation.
+    */
+   binding(id: SessionId): SessionBinding | undefined {
+-    return this.scopes.get(id)?.binding
++    const record = this.scopes.get(id)
++    return record?.published ? record.binding : undefined
+   }
+ 
+   private retainScope(id: SessionId, source: SessionReferenceSource): ClientSessionReference {
+@@ -586,9 +630,12 @@
+   private retireScope(id: SessionId, record: ScopeRecord, disposeFiber = true): void {
+     if (!record.live) return
+     record.live = false
++    record.cancelled.abort(new Error('Session scope is released'))
++    for (const stop of record.stop.splice(0)) stop()
+     if (this.scopes.get(id) === record) this.scopes.delete(id)
+-    record.session.unbindScope()
+-    const sessionDisposal = this.manager.drop(id, record.session)
++    record.session?.unbindScope()
++    const sessionDisposal = record.session === undefined ? Promise.resolve() : this.manager.drop(id, record.session)
++    if (record.session === undefined) this.manager.withdrawRoute(id)
+     this.projectList()
+     this.publishRetention(id)
+     this.startScopeDrop(id, record, disposeFiber, sessionDisposal)
+@@ -596,25 +643,94 @@
+ 
+   /** Materialize one scope after its caller establishes that the id may be addressed. */
+   private materializeScope(id: SessionId): ScopeRecord {
+-    const { fiber, ctx } = createScope(this.rootCtx, id)
+-    const session = this.manager.get(id)
+-    // The Session owns its scoped dispatch point (host Agent.loopCtx mirror);
+-    // mint and bind are one step so a live scope record implies a bound actx.
+-    session.bindScope(ctx)
+-    const binding: SessionBinding = { sessionId: id, session, eventSource: session.eventSource, ctx }
+-    const record: ScopeRecord = {
+-      fiber,
+-      ctx,
+-      binding,
+-      session,
+-      retention: EMPTY_RETAIN_INFO,
+-      live: true,
++    this.materialized = true
++    let parent = this.rootCtx
++    if (this.connectionFactory !== undefined) {
++      for (const name of new Set(['connection', 'remote', 'remote.commands', 'remote.session', 'remote.subagents',
++        ...Object.keys(this.rootCtx.reflect.props).filter(name => name.startsWith('remote.'))])) {
++        parent = parent.isolate(name)
++      }
+     }
++    const { fiber, ctx } = createScope(parent, id)
++    const record: ScopeRecord = {
++      fiber, ctx, routed: this.connectionFactory !== undefined, published: this.connectionFactory === undefined,
++      retention: EMPTY_RETAIN_INFO, live: true, cancelled: new AbortController(), stop: [],
++    }
+     this.scopes.set(id, record)
+-    ctx.effect(() => () => { this.retireScope(id, record, false) }, 'session-controller: exact generation')
++    ctx.effect(() => async () => {
++      if (!record.live) return
++      this.retireScope(id, record, false)
++      await record.cleanup
++    }, 'session-controller: exact generation')
++    const bind = (): void => {
++      const session = this.manager.get(id)
++      session.bindScope(record.ctx)
++      record.session = session
++      record.binding = { sessionId: id, session, eventSource: session.eventSource, ctx: record.ctx }
++      if (record.routed) record.stop.push(session.subscribe(() => { if (record.live) this.projectList() }))
++    }
++    const factory = this.connectionFactory
++    if (factory === undefined) bind()
++    else {
++      this.manager.reserveRoute(id)
++      record.materialization = (async () => {
++        await fiber.await()
++        if (!record.live || this.scopes.get(id) !== record) return
++        record.factoryTask = Promise.resolve(factory({ sessionId: id, ctx: ctx as Context }))
++        const lease = await record.factoryTask
++        record.lease = lease
++        // Agent assembly must not await remote readiness, but failure still
++        // retires the shared scope even when no ordinary retain opens history.
++        void lease.ready.catch((error: unknown) => {
++          record.cancelled.abort(error)
++          this.retireScope(id, record)
++        })
++        if (!record.live || this.scopes.get(id) !== record) return
++        // Scoped RPC access needs a declared consumer, not merely an isolation tag.
++        const consumer = ctx.plugin({
++          inject: ['sessions', 'connection', 'remote', ...Object.keys(ctx.reflect.props)
++            .filter(name => name.startsWith('remote.') && ctx.get(name) !== undefined)],
++          apply: consumerCtx => { record.ctx = consumerCtx as AgentContext },
++        })
++        await consumer
++        if (!record.live || this.scopes.get(id) !== record) return
++        this.manager.route(id, lease.remote, lease.ready)
++        bind()
++      })().catch((error: unknown) => {
++        record.cancelled.abort(error)
++        this.retireScope(id, record)
++        throw error
++      })
++      void record.materialization.catch(() => {})
++    }
+     return record
+   }
+ 
++  private connectScope(id: SessionId, record: ScopeRecord): void {
++    const lease = record.lease!
++    const remote = lease.remote as typeof this.rootCtx.remote
++    const current = (): boolean => record.live && this.scopes.get(id) === record
++    const control = createSessionControlStream(lease.remote, {
++      accept: frame => { if (current()) this.manager.routeControl(id, frame) },
++      failed: error => { if (current()) this.manager.routeError(id, String(error)) },
++    })
++    record.control = control
++    record.stop.push(remote.$on('api-session/status', (sid, running) => {
++      if (current() && sid === id) this.manager.routeStatus(id, running)
++    }))
++    record.stop.push(remote.$on('api-session/error', (sid, message) => {
++      if (current() && sid === id) this.manager.routeError(id, message)
++    }))
++    const connected = (): void => {
++      if (!current() || lease.connection.generation.getSnapshot() === undefined) return
++      this.manager.routeConnected(id)
++      control.restart()
++      control.start()
++    }
++    record.stop.push(lease.connection.generation.subscribe(connected))
++    connected()
++  }
++
+   /** Project the manager's list snapshot into the store (title derivation is display-only). */
+   private projectList(): void {
+     const previousById = this.list.getSnapshot().byId
+@@ -654,7 +770,7 @@
+         if (summary === undefined) {
+           byId[childId] = {
+             id: childId, displayTitle, parentId: parentId as SessionId,
+-            origin: 'subagent', running: this.scopes.get(childId)?.session.getSnapshot().running ?? false, blank: false, updatedAt: 0,
++            origin: 'subagent', running: this.scopes.get(childId)?.session?.getSnapshot().running ?? false, blank: false, updatedAt: 0,
+             retainedBy: this.retentionSnapshot(childId).retainedBy,
+             ...(projectionValues === undefined ? {} : { projectionValues }),
+             ...(title === undefined ? {} : { title }),
+@@ -669,11 +785,17 @@
+       }
+     }
+     for (const [id, record] of this.scopes) {
++      if (record.routed) {
++        const snapshot = record.session?.getSnapshot()
++        const row = byId[id] ?? previousById[id] ?? { id, displayTitle: id, updatedAt: 0 }
++        byId[id] = { ...row, running: snapshot?.running ?? false, blank: snapshot?.blank ?? row.blank ?? false, retainedBy: record.retention.retainedBy }
++        continue
++      }
+       if (byId[id] !== undefined) continue
+       const address = this.manager.subagentAddress(id)
+       if (address === undefined) continue
+       const previous = previousById[id]
+-      const snapshot = record.session.getSnapshot()
++      const snapshot = record.session!.getSnapshot()
+       const projectionValues = this.manager.projectionValues(id)
+       const projectedTitle = projectionValues?.title
+       const title = typeof projectedTitle === 'string' && projectedTitle !== '' ? projectedTitle : previous?.title
+@@ -695,9 +817,11 @@
+     id: SessionId,
+     record: ScopeRecord,
+     disposeFiber = true,
+-    sessionDisposal = this.manager.drop(id, record.session),
++    sessionDisposal = record.session === undefined ? Promise.resolve() : this.manager.drop(id, record.session),
+   ): void {
++    if (record.cleanup !== undefined) return
+     const drop = this.dropScope(record, disposeFiber, sessionDisposal)
++    record.cleanup = drop
+     this.scopeDrops.add(drop)
+     void drop.then(
+       () => { this.scopeDrops.delete(drop) },
+@@ -717,6 +841,19 @@
+     disposeFiber: boolean,
+     sessionDisposal: Promise<void>,
+   ): Promise<void> {
+-    await Promise.allSettled([sessionDisposal, ...disposeFiber ? [record.fiber.dispose()] : []])
++    if (!record.routed) {
++      await Promise.allSettled([sessionDisposal, ...disposeFiber ? [record.fiber.dispose()] : []])
++      return
++    }
++    try {
++      try { await sessionDisposal } finally { await record.control?.dispose() }
++    } finally {
++      try {
++        const lease = record.lease ?? await record.factoryTask?.catch(() => undefined)
++        await lease?.dispose()
++      } finally {
++        if (disposeFiber) await record.fiber.dispose()
++      }
++    }
+   }
+ }
+--- a/packages/api/session-controller/src/client/sessions/manager.ts
++++ b/packages/api/session-controller/src/client/sessions/manager.ts
+@@ -83,6 +83,55 @@
+ /** Instance cluster + frame entry + the session list. */
+ export class SessionManager {
+   private readonly sessions = new Map<SessionId, Session>()
++  private readonly routed = new Map<SessionId, { remote?: SessionRemotes; ready?: Promise<void> }>()
++
++  reserveRoute(sessionId: SessionId): void {
++    this.routed.set(sessionId, {})
++    this.routeConnected(sessionId)
++  }
++
++  withdrawRoute(sessionId: SessionId): void {
++    this.routeConnected(sessionId)
++    this.routed.delete(sessionId)
++  }
++
++  /** Select a stable Remote before constructing the original Session. */
++  route(sessionId: SessionId, remote: SessionRemotes, ready: Promise<void>): void {
++    if (this.sessions.has(sessionId)) throw new Error('Session already materialized')
++    this.projectionInflight.get(sessionId)?.controller.abort()
++    this.projectionInflight.delete(sessionId)
++    this.projectionLoads.delete(sessionId)
++    this.projectionStore(sessionId).clear()
++    this.routed.set(sessionId, { remote, ready })
++  }
++
++  /** Clear only this Host generation's projection cuts; follow repairs itself. */
++  routeConnected(sessionId: SessionId): void {
++    if (!this.routed.has(sessionId)) return
++    this.projectionInflight.get(sessionId)?.controller.abort()
++    this.projectionInflight.delete(sessionId)
++    this.projectionLoads.delete(sessionId)
++    this.projectionStore(sessionId).clear()
++  }
++
++  /** A routed control stream may publish only its exact SID. */
++  routeControl(sessionId: SessionId, frame: SessionControlFrame): void {
++    if (!this.routed.has(sessionId)) return
++    if (frame.type === 'baseline') {
++      const block = frame.value.projections[sessionId]
++      if (block !== undefined) this.projectionStore(sessionId).seed({ ...block, asOfSeq: sessionSeqCursor(block.asOfSeq) })
++    } else if (frame.sessionId === sessionId) {
++      this.projectionStore(sessionId).apply(frame.key, frame.value, SessionSeq(frame.seq))
++    }
++  }
++
++  routeStatus(sessionId: SessionId, running: boolean): void {
++    if (this.routed.has(sessionId)) this.sessions.get(sessionId)?.handleRunning(running)
++  }
++
++  routeError(sessionId: SessionId, message: string): void {
++    if (this.routed.has(sessionId)) this.sessions.get(sessionId)?.handleAgentError(message)
++  }
+   /** In-flight Session disposals remain here after instances leave `sessions`, so manager disposal can await quiescence. */
+   private readonly sessionDisposals = new Set<Promise<void>>()
+   /**
+@@ -142,7 +191,7 @@
+       throw new Error(`sessions.retain: unknown session ${id}`)
+     }
+     if (address !== undefined) this.addresses.set(id, address)
+-    this.sessions.get(id)?.configureSubagent(
++    if (!this.routed.has(id)) this.sessions.get(id)?.configureSubagent(
+       address,
+       address === undefined
+         ? undefined
+@@ -192,6 +241,11 @@
+     const session = this.sessions.get(sessionId)
+     if (session !== expected) return Promise.resolve()
+     this.sessions.delete(sessionId)
++    this.routeConnected(sessionId)
++    this.routed.delete(sessionId)
++    this.projectionInflight.get(sessionId)?.controller.abort()
++    this.projectionInflight.delete(sessionId)
++    this.projectionLoads.delete(sessionId)
+     this.addresses.delete(sessionId)
+     this.pruneEngagement(sessionId, this.retainedIds(this.summaries))
+     return this.startSessionDisposal(session)
+@@ -241,6 +295,9 @@
+    * @returns the resident instance.
+    */
+   get(sessionId: SessionId): Session {
++    if (this.routed.has(sessionId) && this.routed.get(sessionId)?.remote === undefined) {
++      throw new Error('Session connection is still assembling')
++    }
+     let session = this.sessions.get(sessionId)
+     if (session === undefined) {
+       session = this.createSession(sessionId)
+@@ -250,7 +307,7 @@
+       const summary = this.summaries.find(s => s.sessionId === sessionId)
+       if (summary !== undefined) {
+         session.handleBlank(this.effectiveBlank(summary))
+-        session.handleRunning(summary.running)
++        if (!this.routed.has(sessionId)) session.handleRunning(summary.running)
+       } else {
+         const address = this.addresses.get(sessionId)
+         const child = address === undefined ? undefined : this.projectionStores.get(address.parentSessionId)?.values().subagentCatalog
+@@ -274,7 +331,7 @@
+     const parentAvailable = address === undefined
+       ? undefined
+       : this.agentAvailable(address.parentSessionId)
+-    return new Session(sessionId, this.remote, {
++    return new Session(sessionId, this.routed.get(sessionId)?.remote ?? this.remote, {
+       ...(address === undefined ? {} : {
+         address,
+         ...parentAvailable === undefined ? {} : { parentAvailable },
+@@ -354,7 +411,11 @@
+     this.notifier.markDirty()
+     const operation = (async () => {
+       try {
+-        const result = await this.remote.session.projections({ sessionId }, controller.signal)
++        const route = this.routed.get(sessionId)
++        await route?.ready
++        if (controller.signal.aborted) return
++        if (route !== undefined && route.remote === undefined) return
++        const result = await (route?.remote ?? this.remote).session.projections({ sessionId }, controller.signal)
+         if (controller.signal.aborted) return
+         if (result.ok) {
+           const value = result.value
+@@ -403,7 +464,7 @@
+   private updateParentAvailability(): void {
+     for (const [childId, address] of this.addresses) {
+       const available = this.agentAvailable(address.parentSessionId)
+-      if (available !== undefined) this.sessions.get(childId)?.handleSubagentParentAvailable(available)
++      if (available !== undefined && !this.routed.has(childId)) this.sessions.get(childId)?.handleSubagentParentAvailable(available)
+     }
+   }
+ 
+@@ -445,7 +506,7 @@
+           // Resident Sessions and list rows share one display blank, reconciled with the metadata projection.
+           for (const s of this.summaries) {
+             const session = this.sessions.get(s.sessionId)
+-            if (session === undefined) continue
++            if (session === undefined || this.routed.has(s.sessionId)) continue
+             session.handleBlank(this.effectiveBlank(s))
+             session.handleRunning(s.running)
+           }
+@@ -646,6 +707,7 @@
+       this.replaceControlBaseline(frame.value)
+       return
+     }
++    if (this.routed.has(frame.sessionId)) return
+     this.projectionStore(frame.sessionId).apply(frame.key, frame.value, SessionSeq(frame.seq))
+     this.notifier.markDirty()
+   }
+@@ -653,6 +715,7 @@
+   private replaceControlBaseline(baseline: SessionControlBaseline): void {
+ 
+     for (const [sessionId, block] of Object.entries(baseline.projections)) {
++      if (this.routed.has(sessionId as SessionId)) continue
+       const store = this.projectionStore(sessionId as SessionId)
+       const asOfSeq = sessionSeqCursor(block.asOfSeq)
+       store.seed({ ...block, asOfSeq })
+@@ -667,7 +730,7 @@
+   handleSessionAdded(summary: SessionSummary): void {
+     this.mergeSummary(summary)
+     if (!this.disposed && summary.running) this.engagedSessions.add(summary.sessionId)
+-    this.sessions.get(summary.sessionId)?.handleBlank(this.effectiveBlank(summary))
++    if (!this.routed.has(summary.sessionId)) this.sessions.get(summary.sessionId)?.handleBlank(this.effectiveBlank(summary))
+     if (summary.projections !== undefined) this.applyListBlock(summary.sessionId, summary.projections)
+   }
+ 
+@@ -680,6 +743,7 @@
+    * this connection's seqs, so it only fills keys no sequenced row holds.
+    */
+   private applyListBlock(sessionId: SessionId, block: SessionProjectionHints): void {
++    if (this.routed.has(sessionId)) return
+     const store = this.projectionStore(sessionId)
+     switch (block.kind) {
+       case 'sequenced': {
+@@ -700,6 +764,10 @@
+    * @param sessionId - removed Session identity.
+    */
+   handleSessionRemoved(sessionId: SessionId): void {
++    if (this.routed.has(sessionId)) {
++      this.recordMutation({ kind: 'remove', sessionId })
++      return
++    }
+     const durableSubagent = this.subagentAddress(sessionId) !== undefined
+       || this.summaries.some(summary => summary.sessionId === sessionId && summary.origin === 'subagent')
+     this.recordMutation(durableSubagent
+@@ -731,7 +799,7 @@
+     if (!this.disposed && running) this.engagedSessions.add(sessionId)
+     this.recordMutation({ kind: 'status', sessionId, running, agentAvailable: true })
+     this.updateParentAvailability()
+-    this.sessions.get(sessionId)?.handleRunning(running)
++    if (!this.routed.has(sessionId)) this.sessions.get(sessionId)?.handleRunning(running)
+   }
+ 
+   /**
+@@ -749,6 +817,7 @@
+    * @param message - caller-visible failure description.
+    */
+   handleSessionError(sessionId: SessionId, message: string): void {
++    if (this.routed.has(sessionId)) return
+     this.sessions.get(sessionId)?.handleAgentError(message)
+   }
+ 
+@@ -759,7 +828,7 @@
+    * Opened Session follow streams resume independently through API Gateway.
+    */
+   handleConnected(): void {
+-    for (const store of this.projectionStores.values()) store.clear()
++    for (const [id, store] of this.projectionStores) if (!this.routed.has(id)) store.clear()
+     this.listMutations = null
+     this.listInflight = null
+     void this.refreshList()
+@@ -768,10 +837,13 @@
+       const address = this.addresses.get(id)
+       if (address !== undefined) parents.add(address.parentSessionId)
+     }
+-    for (const { controller } of this.projectionInflight.values()) controller.abort()
+-    this.projectionInflight.clear()
+-    this.projectionLoads.clear()
+-    for (const parentSessionId of parents) void this.refreshProjections(parentSessionId)
++    for (const [id, { controller }] of this.projectionInflight) {
++      if (this.routed.has(id)) continue
++      controller.abort()
++      this.projectionInflight.delete(id)
++    }
++    for (const id of this.projectionLoads.keys()) if (!this.routed.has(id)) this.projectionLoads.delete(id)
++    for (const parentSessionId of parents) if (!this.routed.has(parentSessionId)) void this.refreshProjections(parentSessionId)
+   }
+ 
+   private buildListSnapshot(): SessionListSnapshot {
+@@ -784,6 +856,7 @@
+       const metadata = projectionValues?.sessionListMetadata
+       return {
+         ...summary,
++        ...(this.routed.has(summary.sessionId) ? { running: this.sessions.get(summary.sessionId)?.getSnapshot().running ?? false } : {}),
+         // Cached list hints can precede a history opening or control update.
+         blank: this.effectiveBlank(summary) && metadata?.blank !== false,
+         updatedAt: Math.max(summary.updatedAt, metadata?.lastPromptAt ?? 0),
+--- a/packages/client/ui-session/src/client/index.ts
++++ b/packages/client/ui-session/src/client/index.ts
+@@ -1,5 +1,5 @@
+ /** Session Controller adapter for React selector hooks and Slot scope data. */
+-import { Service, type Context } from '@deepseek-ai/cordis'
++import { Service, Context } from '@deepseek-ai/cordis'
+ import type {
+   ISessions,
+   SessionBinding,
+@@ -284,11 +284,13 @@
+     BUILTIN_SOURCE,
+   ]
+   private readonly bindings = new WeakMapWithValues<SessionBinding, MaterializedBinding>()
++  private readonly waiting = new WeakMap<SessionReference, BindingSource>()
+   private readonly absent: BindingSource
+   private readonly current: BindingSource
+   private readonly pendingDomains: RuntimePendingDomain[] = []
+   private pendingSnapshot: ReadonlyMap<SessionId, SessionPendingInteractionBase> = new Map()
+   private readonly running = new Map<SessionId, boolean>()
++  private readonly statusBindings = new Map<SessionId, { owner: SessionBinding; stop: () => void }>()
+   private readonly completionUnread = new Set<SessionId>()
+   private statusSnapshot: SessionStatusSnapshot = new Map()
+   private readonly statusListeners = new Set<() => void>()
+@@ -327,7 +329,11 @@
+       const disposeList = sessions.list.subscribe(() => { this.publishMain() })
+       const disposeStatus = sessions.list.subscribe(() => { this.reconcileStatus() })
+       const disposeRemoteStatus = ctx.remote.$on('api-session/status', (sessionId, running) => {
+-        this.observeRunning(sessionId, running)
++        const retained = sessions.retainInfo(sessionId).getSnapshot().referenceCount > 0
++        const binding = retained ? sessions.binding(sessionId) : undefined
++        if (binding === undefined && retained) return
++        const owner = binding !== undefined && this.scopedConnection(binding) ? binding : undefined
++        this.observeRunning(sessionId, owner?.session.getSnapshot().running ?? running)
+       })
+       this.publishMain()
+       this.reconcileStatus()
+@@ -336,6 +342,8 @@
+         disposeList()
+         disposeStatus()
+         disposeRemoteStatus()
++        for (const { stop } of this.statusBindings.values()) stop()
++        this.statusBindings.clear()
+         this.disposeMainRetain()
+         const records = [...this.bindings.values]
+         this.bindings.clear()
+@@ -353,11 +361,47 @@
+   bindingSource(reference: SessionReference | undefined): HostObservable<StandardSourceBinding> {
+     if (!this.active) return this.absent
+     if (reference === undefined) return this.absent
+-    const owner = reference.binding
++    let owner: SessionBinding
++    try { owner = reference.binding } catch (error) {
++      if (!(error instanceof Error) || error.message !== 'Session reference is not ready') throw error
++      return this.pendingSource(reference)
++    }
+     if (this.sessions.binding(reference.sessionId) !== owner) {
+       throw new Error('ui-session: Session reference is not active in this Controller')
+     }
+     return this.sourceFor(owner)
++  }
++
++  private pendingSource(reference: SessionReference): BindingSource {
++    const existing = this.waiting.get(reference)
++    if (existing !== undefined) return existing
++    const source = createBindingSource(this.absent.value)
++    this.waiting.set(reference, source)
++    let stopBinding = () => {}
++    let delegated: BindingSource | undefined
++    const update = (): void => {
++      let next: BindingSource | undefined
++      try {
++        const owner = reference.binding
++        if (this.active && this.sessions.binding(reference.sessionId) === owner) next = this.sourceFor(owner)
++      } catch { /* Pending or released references retain absence. */ }
++      if (next !== delegated) {
++        stopBinding()
++        delegated = next
++        stopBinding = next?.subscribe(update) ?? (() => {})
++      }
++      const value = next?.value ?? this.absent.value
++      if (source.value !== value) {
++        source.value = value
++        notifySubscribers(source.listeners, '[ui-session] pending binding')
++      }
++    }
++    this.ctx.effect(() => {
++      const stopList = this.sessions.list.subscribe(update)
++      void reference.ready.then(update, update)
++      return () => { stopList(); stopBinding(); source.value = this.absent.value }
++    }, 'ui-session: pending reference')
++    return source
+   }
+ 
+   /**
+@@ -500,12 +544,30 @@
+   private reconcileStatus(): void {
+     const list = this.sessions.list.getSnapshot()
+     const present = new Set(Object.keys(list.byId) as SessionId[])
++    for (const [id, watched] of this.statusBindings) {
++      if (this.sessions.binding(id) === watched.owner) continue
++      watched.stop()
++      this.statusBindings.delete(id)
++    }
++    for (const id of present) {
++      if (this.sessions.retainInfo(id).getSnapshot().referenceCount === 0) continue
++      const owner = this.sessions.binding(id)
++      if (owner === undefined || !this.scopedConnection(owner) || this.statusBindings.has(id)) continue
++      const observe = (): void => {
++        if (this.sessions.binding(id) === owner) this.observeRunning(id, owner.session.getSnapshot().running)
++      }
++      this.statusBindings.set(id, { owner, stop: owner.session.subscribe(observe) })
++    }
+     // Subagent catalog rows and retained subagent fallback rows do not establish Host running state.
+-    for (const id of list.ids) {
++    for (const id of new Set([...list.ids, ...this.statusBindings.keys()])) {
+       const row = list.byId[id] as SessionSummary
++      const retained = this.sessions.retainInfo(id).getSnapshot().referenceCount > 0
++      const binding = retained ? this.sessions.binding(id) : undefined
++      if (binding === undefined && retained) continue
++      const running = binding !== undefined && this.scopedConnection(binding) ? binding.session.getSnapshot().running : row.running
+       const previous = this.running.get(id)
+-      if (previous === undefined) this.running.set(id, row.running)
+-      else if (previous !== row.running) this.observeRunning(id, row.running)
++      if (previous === undefined) this.running.set(id, running)
++      else if (previous !== running) this.observeRunning(id, running)
+     }
+     for (const id of present) {
+       if (this.isMain(id)) this.completionUnread.delete(id)
+@@ -524,6 +586,10 @@
+     return (this.sessions.list.getSnapshot().byId[sessionId]?.retainedBy.mainView ?? 0) > 0
+   }
+ 
++  private scopedConnection(binding: SessionBinding): boolean {
++    return binding.ctx[Context.isolate].connection !== this.ctx[Context.isolate].connection
++  }
++
+   private publishStatus(): void {
+     const ids = new Set<SessionId>([
+       ...(Object.keys(this.sessions.list.getSnapshot().byId) as SessionId[]),
+@@ -668,7 +734,7 @@
+ }
+ 
+ /** Required Controller, renderer, Remote, and access services. */
+-export const inject = ['sessions', 'slots', 'remote', 'remoteAccess']
++export const inject: string[] = ['sessions', 'slots', 'remote', 'remoteAccess']
+ 
+ /**
+  * Install the Session root source and scoped adapter.

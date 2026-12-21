@@ -1,0 +1,81 @@
+--- a/packages/client/web/src/boot-client.ts
++++ b/packages/client/web/src/boot-client.ts
+@@ -20,6 +20,8 @@
+   readonly modules: ClientModuleLoader
+   /** Parsed manifest whose `plugins` rows become Loader entries (entry name = row id). */
+   readonly manifest: BootManifest
++  /** AIOps-only: mount the scoped factory before navigation and Agent consumers. */
++  readonly aiopsScopedConnection?: boolean
+   /** Per-entry state reporting (the boot page); omitted when no one renders progress. */
+   readonly onEntryState?: (name: string, state: EntryStateLabel) => void
+ }
+@@ -47,7 +49,55 @@
+ 
+   const rows = manifest.plugins.map(row => row.id)
+   for (const name of rows) onEntryState?.(name, 'loading')
+-  await options.modules.entries.start(loader, manifest)
++  if (options.aiopsScopedConnection === true) {
++    const factoryId = '@aiops/dsh-scoped-connection'
++    const allowed = new Set([
++      factoryId, '@deepseek-ai/dsh-client-modules', '@deepseek-ai/dsh-typert-registry',
++      '@deepseek-ai/dsh-client-connection', '@deepseek-ai/dsh-api-gateway',
++      '@deepseek-ai/dsh-api-remotes', '@deepseek-ai/dsh-client-file-upload',
++      '@deepseek-ai/dsh-api-session-controller',
++    ])
++    const selected = new Set<string>()
++    const visit = (id: string): void => {
++      if (selected.has(id)) return
++      if (!allowed.has(id)) throw new Error(`AIOps boot: unexpected prerequisite ${id}`)
++      const row = manifest.modules.find(row => row.id === id)
++      if (row === undefined) throw new Error(`AIOps boot: missing prerequisite ${id}`)
++      selected.add(id)
++      for (const dependency of row.inject) visit(dependency)
++      for (const request of row.external) {
++        const dependency = request.replace(/\/client$/, '')
++        if (manifest.modules.some(row => row.id === dependency)) visit(dependency)
++      }
++    }
++    // Explicit service owners also cover service edges absent from package metadata.
++    for (const id of allowed) visit(id)
++    const first = { ...manifest, plugins: manifest.plugins.filter(row => selected.has(row.id)) }
++    if (first.plugins.length !== selected.size) throw new Error('AIOps boot: prerequisite has no plugin row')
++    await options.modules.entries.start(loader, first)
++    assertEntriesActive(ctx, options.modules)
++    const factory = [...loader.entries()].find(entry => entry.options.name === factoryId)
++    if (factory?.fiber === undefined) throw new Error('AIOps boot: scoped factory did not mount')
++    await factory.fiber.await()
++    // await() may settle for a parked fiber; readiness requires ACTIVE.
++    assertEntriesActive(ctx, options.modules)
++    if (STATE_LABELS[factory.fiber.state] !== 'active') throw new Error('AIOps boot: scoped factory is not active')
++    // Public sync keeps the managed first-stage entries and their original revisions.
++    const batches = new Map<string, string[]>()
++    for (const row of manifest.modules) {
++      const ids = batches.get(row.initialUrl) ?? []
++      ids.push(row.id); batches.set(row.initialUrl, ids)
++    }
++    await options.modules.entries.sync({
++      rev: manifest.rev, ...manifest.release === undefined ? {} : { release: manifest.release },
++      entries: manifest.modules.map(({ initialUrl: _initialUrl, ...row }) => row),
++      batches: [...batches].map(([url, entries]) => ({ phase: 'application', url, rev: manifest.rev, entries })),
++    })
++    const failures = options.modules.entries.state.getSnapshot().failures
++    if (failures.length) throw new Error(`AIOps boot: ${failures.map(row => `${row.id}: ${row.message}`).join('; ')}`)
++  } else {
++    await options.modules.entries.start(loader, manifest)
++  }
+   for (const entry of loader.entries()) {
+     if (entry.fiber === undefined) onEntryState?.(entry.options.name, 'failed')
+   }
+--- a/packages/client/web/src/boot.ts
++++ b/packages/client/web/src/boot.ts
+@@ -85,6 +85,10 @@
+         ctx,
+         modules: this.modules,
+         manifest: this.manifest,
++        // Explicit deployment opt-in; absent/false preserves the original boot.
++        aiopsScopedConnection: (globalThis as {
++          __AIOPS_DSH_SCOPED_CONNECTION__?: boolean
++        }).__AIOPS_DSH_SCOPED_CONNECTION__ === true,
+         onEntryState: (name, state) => {
+           if (onFailure === undefined || state !== 'failed') this.page.setState(name, state)
+         },

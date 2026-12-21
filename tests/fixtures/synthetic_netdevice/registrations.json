@@ -1,0 +1,347 @@
+{
+  "resource_type": {
+    "type_id": "synthetic.netdevice",
+    "version": 1,
+    "location": "provider",
+    "discovery": "manual",
+    "environment_source": "binding",
+    "identity_schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "site": {
+          "type": "string",
+          "minLength": 1
+        },
+        "hostname": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "site",
+        "hostname"
+      ]
+    },
+    "identity_key": [
+      "site",
+      "hostname"
+    ],
+    "fingerprint_projection": "baseline_v1",
+    "fingerprint_fields": [],
+    "instance_anchor": "serial",
+    "display": {
+      "label": "合成网络设备",
+      "icon": "network",
+      "category": "网络",
+      "title": "{identity.site} / {identity.hostname}",
+      "subtitle": "{environment}",
+      "list_fields": [],
+      "detail_fields": []
+    }
+  },
+  "tools": [
+    {
+      "tool_id": "netdev_interfaces",
+      "version": 1,
+      "provider_kind": "mcp",
+      "provider_ref": {
+        "capability": "netdev_interfaces",
+        "capability_version": "v1"
+      },
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "interface": {
+            "type": "string"
+          }
+        }
+      },
+      "input_limits": {
+        "properties": {
+          "interface": {
+            "pattern": "eth[0-9]+",
+            "maxLength": 16
+          }
+        }
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "interfaces": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "up",
+                    "down"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "state"
+              ]
+            }
+          }
+        },
+        "required": [
+          "interfaces"
+        ]
+      },
+      "risk": "read",
+      "resource_types": [
+        "synthetic.netdevice@1"
+      ],
+      "max_result_bytes": 4096,
+      "timeout_seconds": 3,
+      "description": "Read synthetic interface state",
+      "display": {
+        "title": "网络接口",
+        "sections": [
+          {
+            "type": "table",
+            "rows": "data.interfaces[]",
+            "columns": [
+              {
+                "path": "name",
+                "label": "接口",
+                "format": "mono"
+              },
+              {
+                "path": "state",
+                "label": "状态",
+                "format": "badge"
+              }
+            ],
+            "max_rows": 20,
+            "severity": [
+              {
+                "when": {
+                  "path": "state",
+                  "op": "eq",
+                  "value": "down"
+                },
+                "level": "critical"
+              }
+            ]
+          }
+        ]
+      },
+      "action_display": null
+    },
+    {
+      "tool_id": "netdev_bounce_interface",
+      "version": 1,
+      "provider_kind": "mcp",
+      "provider_ref": {
+        "capability": "netdev_bounce_interface",
+        "capability_version": "v1"
+      },
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "interface": {
+            "type": "string"
+          }
+        }
+      },
+      "input_limits": {
+        "properties": {
+          "interface": {
+            "pattern": "eth[0-9]+",
+            "maxLength": 16
+          }
+        }
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "interfaces": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "up",
+                    "down"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "state"
+              ]
+            }
+          }
+        },
+        "required": [
+          "interfaces"
+        ]
+      },
+      "risk": "mutate",
+      "resource_types": [
+        "synthetic.netdevice@1"
+      ],
+      "max_result_bytes": 4096,
+      "timeout_seconds": 3,
+      "description": "Draft synthetic interface bounce",
+      "display": {
+        "title": "网络接口",
+        "sections": [
+          {
+            "type": "table",
+            "rows": "data.interfaces[]",
+            "columns": [
+              {
+                "path": "name",
+                "label": "接口",
+                "format": "mono"
+              },
+              {
+                "path": "state",
+                "label": "状态",
+                "format": "badge"
+              }
+            ],
+            "max_rows": 20,
+            "severity": [
+              {
+                "when": {
+                  "path": "state",
+                  "op": "eq",
+                  "value": "down"
+                },
+                "level": "critical"
+              }
+            ]
+          }
+        ]
+      },
+      "action_display": {
+        "label": "Bounce interface",
+        "description": "Interrupt selected interface",
+        "argument_fields": [
+          {
+            "field": "interface",
+            "label": "Interface",
+            "format": "mono"
+          }
+        ],
+        "impact_template": "Interrupt {interface}",
+        "post_check": "Read netdev_bounce_receipt after approved execution"
+      }
+    },
+    {
+      "tool_id": "netdev_bounce_receipt",
+      "version": 1,
+      "provider_kind": "mcp",
+      "provider_ref": {
+        "capability": "netdev_bounce_receipt",
+        "capability_version": "v1"
+      },
+      "input_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "execution_id": {
+            "type": "string"
+          }
+        }
+      },
+      "input_limits": {},
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "interfaces": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "up",
+                    "down"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "state"
+              ]
+            }
+          }
+        },
+        "required": [
+          "interfaces"
+        ]
+      },
+      "risk": "read",
+      "resource_types": [
+        "synthetic.netdevice@1"
+      ],
+      "max_result_bytes": 4096,
+      "timeout_seconds": 3,
+      "description": "Read synthetic bounce receipt",
+      "display": {
+        "title": "网络接口",
+        "sections": [
+          {
+            "type": "table",
+            "rows": "data.interfaces[]",
+            "columns": [
+              {
+                "path": "name",
+                "label": "接口",
+                "format": "mono"
+              },
+              {
+                "path": "state",
+                "label": "状态",
+                "format": "badge"
+              }
+            ],
+            "max_rows": 20,
+            "severity": [
+              {
+                "when": {
+                  "path": "state",
+                  "op": "eq",
+                  "value": "down"
+                },
+                "level": "critical"
+              }
+            ]
+          }
+        ]
+      },
+      "action_display": null
+    }
+  ],
+  "outcome_query": {
+    "netdev_bounce_interface@1": "netdev_bounce_receipt@1"
+  }
+}

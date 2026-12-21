@@ -6,7 +6,7 @@ import yaml
 IMAGE_DIGESTS = {
     "aiops-gateway": "registry.cn-hangzhou.aliyuncs.com/timelessmao/aiops-gateway@sha256:e556a2d841259f410581abca35ab4b46d1af7520c85f392df07c32b8e00f0f14",
     "aiops-connector": "registry.cn-hangzhou.aliyuncs.com/timelessmao/aiops-connectors@sha256:e47339f603a32a496e5b1b203f205ce916192deb73f5eeb4c3b0649536b8a5eb",
-    "aiops-hermes": "registry.cn-hangzhou.aliyuncs.com/timelessmao/aiops-hermes@sha256:6da975fb5962872b6659b6b83d96c327bc29b7ddd57d52aac38d06f772803083",
+    "aiops-diagnosis": "registry.cn-hangzhou.aliyuncs.com/timelessmao/aiops-diagnosis@sha256:6da975fb5962872b6659b6b83d96c327bc29b7ddd57d52aac38d06f772803083",
     "aiops-mcp-prometheus": "registry.cn-hangzhou.aliyuncs.com/timelessmao/aiops-mcp-prometheus@sha256:3d56acc88c1ae40ecec8ccf4374501e8e171d2c5d367849f280222266ae87ce8",
     "aiops-mcp-loki": "registry.cn-hangzhou.aliyuncs.com/timelessmao/aiops-mcp-loki@sha256:0df45dfed0c7a674f3c5a0c26180c84c707bd82013b545b05654adf0a0df5172",
     "aiops-mcp-topology": "registry.cn-hangzhou.aliyuncs.com/timelessmao/aiops-mcp-topology@sha256:601f68d70efb7ace60a14b179129473a43e14c80acc54c5ca0b9d5564b75b68d",
@@ -17,7 +17,7 @@ IMAGE_DIGESTS = {
 SERVICE_REPOSITORIES = {
     "aiops-gateway": "registry.cn-hangzhou.aliyuncs.com/timelessmao/aiops-gateway",
     "aiops-connector": "registry.cn-hangzhou.aliyuncs.com/timelessmao/aiops-connectors",
-    "aiops-hermes": "registry.cn-hangzhou.aliyuncs.com/timelessmao/aiops-hermes",
+    "aiops-diagnosis": "registry.cn-hangzhou.aliyuncs.com/timelessmao/aiops-diagnosis",
     "aiops-mcp-prometheus": "registry.cn-hangzhou.aliyuncs.com/timelessmao/aiops-mcp-prometheus",
     "aiops-mcp-loki": "registry.cn-hangzhou.aliyuncs.com/timelessmao/aiops-mcp-loki",
     "aiops-mcp-topology": "registry.cn-hangzhou.aliyuncs.com/timelessmao/aiops-mcp-topology",
@@ -28,7 +28,6 @@ RC_IMAGE_SOURCE_HEAD = "454bd0cdb16e07b2f585a479af6618caf2dbd744"
 RC_IMAGE_SOURCE_SHORT_SHA = "454bd0c"
 RC_IMAGE_SOURCE_RUN = "https://github.com/Timeless0927/AIops/actions/runs/27590646477"
 RC_JOB_NAME = f"aiops-loki-synthetic-log-rc-{RC_IMAGE_SOURCE_SHORT_SHA}"
-LEGACY_AIOPS_DIGEST = "sha256:f778f697a416fcaf002ed2a4fcab55848fc42b0d3904d6f1ff31ff934a15cf7b"
 PREVIOUS_TOPOLOGY_RC_IMAGE_SOURCE_HEAD = "fb9371efd1f63c1a329b93530efc4e7f7dd436d5"
 PR_38_RC_IMAGE_SOURCE_HEAD = "9f9aafd941cb47b61a955ecb8f868e7a53b5c77d"
 PREVIOUS_RC_IMAGE_SOURCE_HEAD = "e3f08110e27ba2a65504bae0b12350b56f0f8c5e"
@@ -92,12 +91,12 @@ def _by_kind_name(docs: list[dict]) -> dict[tuple[str, str], dict]:
 
 
 def test_deployment_manifest_references_split_service_images_and_health() -> None:
-    deployments = {doc["metadata"]["name"]: doc for doc in _docs("deploy/k8s/deployment.yaml")}
+    deployments = {doc["metadata"]["name"]: doc for doc in _docs("deploy/k8s/base/deployment.yaml")}
 
     expected = {
         "aiops-gateway": ("gateway", "registry.cn-hangzhou.aliyuncs.com/timelessmao/aiops-gateway:latest", 8080),
         "aiops-connector": ("connector", "registry.cn-hangzhou.aliyuncs.com/timelessmao/aiops-connectors:latest", 8081),
-        "aiops-hermes": ("hermes", "registry.cn-hangzhou.aliyuncs.com/timelessmao/aiops-hermes:latest", 8082),
+        "aiops-diagnosis": ("diagnosis", "registry.cn-hangzhou.aliyuncs.com/timelessmao/aiops-diagnosis:latest", 8082),
         "aiops-mcp-prometheus": (
             "mcp-prometheus",
             "registry.cn-hangzhou.aliyuncs.com/timelessmao/aiops-mcp-prometheus:latest",
@@ -122,18 +121,117 @@ def test_deployment_manifest_references_split_service_images_and_health() -> Non
         assert container["livenessProbe"]["httpGet"]["path"] == "/healthz"
         assert {"configMapRef": {"name": "aiops-runtime-config"}} in container["envFrom"]
 
+    assert "aiops-console-web" not in deployments
     assert deployments["aiops-connector"]["spec"]["template"]["spec"]["serviceAccountName"] == "aiops-connector"
+    connector_spec = deployments["aiops-connector"]["spec"]["template"]["spec"]
+    assert {"name": "data", "mountPath": "/data/aiops"} in connector_spec["containers"][0]["volumeMounts"]
+    assert connector_spec["volumes"][0]["persistentVolumeClaim"]["claimName"] == "aiops-connector-data"
     gateway_spec = deployments["aiops-gateway"]["spec"]["template"]["spec"]
-    assert gateway_spec["containers"][0]["volumeMounts"] == [{"name": "data", "mountPath": "/data"}]
-    assert gateway_spec["volumes"][0]["persistentVolumeClaim"]["claimName"] == "aiops-hermes-data"
-    hermes_volume = deployments["aiops-hermes"]["spec"]["template"]["spec"]["volumes"][0]
-    assert hermes_volume["persistentVolumeClaim"]["claimName"] == "aiops-hermes-data"
+    assert {"name": "data", "mountPath": "/data"} in gateway_spec["containers"][0]["volumeMounts"]
+    assert {
+        "name": "identity-config",
+        "mountPath": "/etc/aiops/identity.yaml",
+        "subPath": "identity.yaml",
+        "readOnly": True,
+    } in gateway_spec["containers"][0]["volumeMounts"]
+    assert {"name": "AIOPS_IDENTITY_CONFIG", "value": "/etc/aiops/identity.yaml"} in gateway_spec["containers"][0]["env"]
+    assert gateway_spec["volumes"][0]["persistentVolumeClaim"]["claimName"] == "aiops-gateway-data"
+    assert gateway_spec["volumes"][1]["configMap"]["name"] == "aiops-identity-config"
+    diagnosis_volume = deployments["aiops-diagnosis"]["spec"]["template"]["spec"]["volumes"][0]
+    assert diagnosis_volume["persistentVolumeClaim"]["claimName"] == "aiops-diagnosis-data"
     topology_volume = deployments["aiops-mcp-topology"]["spec"]["template"]["spec"]["volumes"][0]
-    assert topology_volume["persistentVolumeClaim"]["claimName"] == "aiops-hermes-data"
+    assert topology_volume["persistentVolumeClaim"]["claimName"] == "aiops-diagnosis-data"
+
+
+def test_internal_services_have_projected_identity_and_tokenreview_rbac() -> None:
+    docs = _kustomize_docs("deploy/k8s/base")
+    resources = _by_kind_name(docs)
+    internal_services = {
+        "aiops-gateway",
+        "aiops-diagnosis",
+        "aiops-mcp-prometheus",
+        "aiops-mcp-loki",
+        "aiops-mcp-topology",
+    }
+
+    for name in internal_services:
+        assert ("ServiceAccount", name) in resources
+        pod_spec = resources[("Deployment", name)]["spec"]["template"]["spec"]
+        assert pod_spec["serviceAccountName"] == name
+        token_projection = next(
+            source["serviceAccountToken"]
+            for volume in pod_spec["volumes"]
+            if volume["name"] == "internal-identity"
+            for source in volume["projected"]["sources"]
+        )
+        assert token_projection == {
+            "audience": "aiops-internal",
+            "expirationSeconds": 3600,
+            "path": "token",
+        }
+        container = pod_spec["containers"][0]
+        assert {
+            "name": "internal-identity",
+            "mountPath": "/var/run/secrets/aiops-internal",
+            "readOnly": True,
+        } in container["volumeMounts"]
+        assert {
+            "name": "AIOPS_POD_NAMESPACE",
+            "valueFrom": {"fieldRef": {"fieldPath": "metadata.namespace"}},
+        } in container["env"]
+
+    role = resources[("ClusterRole", "aiops-token-reviewer")]
+    assert role["rules"] == [
+        {
+            "apiGroups": ["authentication.k8s.io"],
+            "resources": ["tokenreviews"],
+            "verbs": ["create"],
+        }
+    ]
+    binding = resources[("ClusterRoleBinding", "aiops-token-reviewer")]
+    assert {subject["name"] for subject in binding["subjects"]} == internal_services | {"aiops-notification"}
+
+
+def test_internal_only_services_restrict_ingress_to_expected_callers() -> None:
+    resources = _by_kind_name(_kustomize_docs("deploy/k8s/base"))
+
+    diagnosis = resources[("NetworkPolicy", "aiops-diagnosis-internal")]
+    assert diagnosis["spec"]["podSelector"]["matchLabels"]["app.kubernetes.io/name"] == "aiops-diagnosis"
+    assert diagnosis["spec"]["ingress"][0]["from"][0]["podSelector"]["matchLabels"]["app.kubernetes.io/name"] == "aiops-gateway"
+
+    for name in ("prometheus", "loki", "topology"):
+        policy = resources[("NetworkPolicy", f"aiops-mcp-{name}-internal")]
+        assert policy["spec"]["ingress"][0]["from"][0]["podSelector"]["matchLabels"]["app.kubernetes.io/name"] == "aiops-diagnosis"
+
+    for service_name in ("aiops-diagnosis", "aiops-mcp-prometheus", "aiops-mcp-loki", "aiops-mcp-topology"):
+        assert resources[("Service", service_name)]["spec"].get("type", "ClusterIP") == "ClusterIP"
+
+
+def test_public_routes_do_not_expose_internal_gateway_http_surface() -> None:
+    resources = _by_kind_name(_kustomize_docs("deploy/k8s/overlays/console-next-mvp"))
+    gateway = resources[("Service", "aiops-gateway")]
+    assert gateway["spec"].get("type", "ClusterIP") == "ClusterIP"
+    assert all("nodePort" not in port for port in gateway["spec"]["ports"])
+
+    ingress = resources[("Ingress", "aiops-gateway-external")]
+    paths = ingress["spec"]["rules"][0]["http"]["paths"]
+    assert {(item["path"], item["pathType"]) for item in paths} == {
+        ("/auth", "Prefix"),
+        ("/api", "Prefix"),
+        ("/webhooks/alertmanager", "Exact"),
+        ("/connectors", "Prefix"),
+    }
+    assert ingress["spec"]["tls"] == [
+        {"hosts": ["aiops.example.com"], "secretName": "aiops-gateway-tls"}
+    ]
+
+    alertmanager = yaml.safe_load(Path("deploy/k8s/alertmanager/aiops-alertmanager-route.yaml").read_text(encoding="utf-8"))
+    webhook_url = alertmanager["spec"]["receivers"][0]["webhookConfigs"][0]["url"]
+    assert webhook_url.startswith("https://")
 
 
 def test_configmap_contains_runtime_authorization_and_service_routing() -> None:
-    configmap = yaml.safe_load(Path("deploy/k8s/configmap.yaml").read_text(encoding="utf-8"))
+    configmap = yaml.safe_load(Path("deploy/k8s/base/configmap.yaml").read_text(encoding="utf-8"))
     data = configmap["data"]
 
     for key in (
@@ -141,16 +239,15 @@ def test_configmap_contains_runtime_authorization_and_service_routing() -> None:
         "AIOPS_SRE_ADMIN_OPEN_ID",
         "AIOPS_SRE_OPERATOR_NAME",
         "AIOPS_SRE_OPERATOR_OPEN_ID",
-        "AIOPS_APPROVAL_ALLOW_SELF_APPROVAL_LOW_RISK",
-        "AIOPS_APPROVAL_REQUIRE_ADMIN_FOR_EXEC",
-        "AIOPS_APPROVAL_REQUIRE_ADMIN_FOR_DANGEROUS",
         "FEISHU_GROUP_POLICY",
         "FEISHU_ALLOWED_USERS",
-        "HERMES_HOME",
-        "HERMES_CONFIG",
+        "AIOPS_DIAGNOSIS_HOME",
+        "AIOPS_DIAGNOSIS_CONFIG",
         "AIOPS_DATA_DIR",
         "AIOPS_CONNECTOR_URL",
         "AIOPS_GATEWAY_URL",
+        "AIOPS_CONNECTOR_GATEWAY_URL",
+        "AIOPS_CONNECTOR_ALLOW_INSECURE_GATEWAY",
         "AIOPS_CONSOLE_BASE_URL",
         "AIOPS_NOTIFICATION_MAX_ATTEMPTS",
         "AIOPS_NOTIFICATION_RETRY_DELAY_SECONDS",
@@ -163,11 +260,14 @@ def test_configmap_contains_runtime_authorization_and_service_routing() -> None:
     ):
         assert key in data
 
-    assert data["HERMES_HOME"] == "/data/hermes"
-    assert data["HERMES_CONFIG"] == "/data/hermes/config.yaml"
+    assert data["AIOPS_DIAGNOSIS_HOME"] == "/data/diagnosis"
+    assert data["AIOPS_DIAGNOSIS_CONFIG"] == "/data/diagnosis/config.yaml"
     assert data["AIOPS_DATA_DIR"] == "/data/aiops"
-    assert data["FEISHU_APPROVAL_ENABLED"] == "false"
-    assert data["FEISHU_APPROVAL_POLLING_ENABLED"] == "false"
+    assert data["AIOPS_CONNECTOR_GATEWAY_URL"].startswith("https://")
+    assert data["AIOPS_CONNECTOR_ALLOW_INSECURE_GATEWAY"] == "false"
+    assert data["AIOPS_CONSOLE_BASE_URL"] == "http://aiops-gateway:8080"
+    assert not any("APPROVAL" in key for key in data)
+    assert "AIOPS_CONNECTOR_ENABLE_MUTATION_EXECUTION" not in data
     assert data["AIOPS_NOTIFICATION_MAX_ATTEMPTS"] == "3"
     assert "feishu_chat_id" in data["AIOPS_NOTIFICATION_CHANNELS_JSON"]
     assert data["AIOPS_PROMETHEUS_MCP_URL"] == "http://aiops-mcp-prometheus:8083"
@@ -175,12 +275,23 @@ def test_configmap_contains_runtime_authorization_and_service_routing() -> None:
     assert data["AIOPS_TOPOLOGY_MCP_URL"] == "http://aiops-mcp-topology:8085"
 
 
+def test_identity_config_uses_gateway_db_without_plaintext_credentials() -> None:
+    configmap = yaml.safe_load(Path("deploy/k8s/base/identity-config.yaml").read_text(encoding="utf-8"))
+    data = configmap["data"]["identity.yaml"]
+
+    assert configmap["metadata"]["name"] == "aiops-identity-config"
+    assert 'store_path: "/data/aiops/gateway.db"' in data
+    assert "username:" not in data
+    assert "password:" not in data
+
+
 def test_service_manifest_exposes_split_service_ports() -> None:
-    services = {doc["metadata"]["name"]: doc for doc in _docs("deploy/k8s/service.yaml")}
+    services = {doc["metadata"]["name"]: doc for doc in _docs("deploy/k8s/base/service.yaml")}
 
     assert services["aiops-gateway"]["spec"]["ports"][0]["port"] == 8080
+    assert "aiops-console-web" not in services
     assert services["aiops-connector"]["spec"]["ports"][0]["port"] == 8081
-    assert services["aiops-hermes"]["spec"]["ports"][0]["port"] == 8082
+    assert services["aiops-diagnosis"]["spec"]["ports"][0]["port"] == 8082
     assert services["aiops-mcp-prometheus"]["spec"]["ports"][0]["port"] == 8083
     assert services["aiops-mcp-loki"]["spec"]["ports"][0]["port"] == 8084
     assert services["aiops-mcp-topology"]["spec"]["ports"][0]["port"] == 8085
@@ -200,6 +311,20 @@ def test_kustomize_overlays_define_observability_profiles_and_images() -> None:
     assert "http://loki.monitoring.svc.cluster.local:3100" in external["patches"][0]["patch"]
     assert 'path: /data/PROMETHEUS_URL\n  value: ""' in disabled["patches"][0]["patch"]
     assert 'path: /data/LOKI_URL\n  value: ""' in disabled["patches"][0]["patch"]
+
+
+def test_generic_change_execution_rbac_is_opt_in_and_scoped() -> None:
+    rendered = _by_kind_name(_kustomize_docs("deploy/k8s/overlays/dev-remediation-rbac"))
+    role = rendered[("Role", "aiops-connector-remediation")]
+    rules = role["rules"]
+    readme = Path("deploy/k8s/README.md").read_text(encoding="utf-8")
+
+    assert rendered[("RoleBinding", "aiops-connector-remediation")]["roleRef"]["name"] == "aiops-connector-remediation"
+    assert not any(rule.get("resources") == ["*"] or rule.get("verbs") == ["*"] for rule in rules)
+    assert {"patch", "update"} == set(rules[1]["verbs"])
+    assert set(rules[1]["resources"]) == {"deployments", "statefulsets", "daemonsets", "replicasets"}
+    assert "Generic Change execution RBAC" in readme
+    assert "AIOPS_CONNECTOR_ENABLE_MUTATION_EXECUTION" not in readme
 
 
 def test_dev_external_namespace_scope_opens_to_diagnosis_targets() -> None:
@@ -224,34 +349,97 @@ def test_dev_external_namespace_scope_opens_to_diagnosis_targets() -> None:
     assert "path: /data/LOKI_URL" in patch_text
 
 
-def test_dev_external_renders_hermes_tool_timeout_and_docs_drift_check() -> None:
+def test_dev_external_renders_diagnosis_tool_timeout_and_docs_drift_check() -> None:
     rendered = _by_kind_name(_kustomize_docs("deploy/k8s/overlays/dev-external"))
     data = rendered[("ConfigMap", "aiops-runtime-config")]["data"]
     readme = Path("deploy/k8s/README.md").read_text(encoding="utf-8")
 
-    assert data["AIOPS_HERMES_TOOL_TIMEOUT_SECONDS"] == "30"
-    assert "AIOPS_HERMES_TOOL_TIMEOUT_SECONDS" in readme
-    assert "kubectl -n aiops-dev exec deploy/aiops-hermes" in readme
-    assert "$AIOPS_HERMES_TOOL_TIMEOUT_SECONDS" in readme
+    assert data["AIOPS_DIAGNOSIS_TOOL_TIMEOUT_SECONDS"] == "30"
+    assert "AIOPS_DIAGNOSIS_TOOL_TIMEOUT_SECONDS" in readme
+    assert "kubectl -n aiops-dev exec deploy/aiops-diagnosis" in readme
+    assert "$AIOPS_DIAGNOSIS_TOOL_TIMEOUT_SECONDS" in readme
 
 
-def test_base_kustomize_files_match_root_auditable_yaml() -> None:
-    for name in ("configmap.yaml", "serviceaccount.yaml", "rbac.yaml", "pvc.yaml", "deployment.yaml", "service.yaml"):
-        assert Path(f"deploy/k8s/base/{name}").read_text(encoding="utf-8") == Path(f"deploy/k8s/{name}").read_text(
-            encoding="utf-8"
-        )
+def test_dev_external_uses_gateway_console_entrypoint() -> None:
+    rendered = _by_kind_name(_kustomize_docs("deploy/k8s/overlays/dev-external"))
 
-    assert Path("deploy/k8s/base/secret.example.yaml").read_text(encoding="utf-8") == Path(
-        "deploy/k8s/secret.example.yaml"
-    ).read_text(encoding="utf-8")
+    assert ("Deployment", "aiops-console-web") not in rendered
+    assert ("Service", "aiops-console-web") not in rendered
+    assert rendered[("Service", "aiops-gateway")]["spec"]["ports"][0]["port"] == 8080
 
-    assert Path("deploy/k8s/bundled/observability-bundled.yaml").read_text(encoding="utf-8") == Path(
-        "deploy/k8s/observability-bundled.yaml"
-    ).read_text(encoding="utf-8")
+
+def test_k8s_manifests_have_one_canonical_source() -> None:
+    root = Path("deploy/k8s")
+    for name in (
+        "configmap.yaml",
+        "identity-config.yaml",
+        "serviceaccount.yaml",
+        "rbac.yaml",
+        "pvc.yaml",
+        "deployment.yaml",
+        "service.yaml",
+        "secret.example.yaml",
+    ):
+        assert (root / "base" / name).is_file()
+        assert not (root / name).exists()
+
+    assert (root / "bundled" / "observability-bundled.yaml").is_file()
+    assert not (root / "observability-bundled.yaml").exists()
+    assert (root / "remediation-rbac" / "remediation-rbac.yaml").is_file()
+    assert not (root / "remediation-rbac.yaml").exists()
+    assert yaml.safe_load((root / "kustomization.yaml").read_text(encoding="utf-8"))["resources"] == [
+        "namespace.yaml",
+        "base",
+    ]
+
+
+def test_rendered_profiles_keep_current_diagnosis_resources() -> None:
+    for profile in ("dev-bundled", "dev-external", "dev-disabled"):
+        rendered = _by_kind_name(_kustomize_docs(f"deploy/k8s/overlays/{profile}"))
+        assert ("Service", "aiops-diagnosis") in rendered
+        assert ("PersistentVolumeClaim", "aiops-gateway-data") in rendered
+        assert ("PersistentVolumeClaim", "aiops-diagnosis-data") in rendered
+        assert ("PersistentVolumeClaim", "aiops-connector-data") in rendered
+
+
+def test_stateful_processes_use_one_replica_and_one_owned_pvc() -> None:
+    resources = _by_kind_name(_docs("deploy/k8s/base/deployment.yaml"))
+    claims = {
+        "aiops-gateway": "aiops-gateway-data",
+        "aiops-connector": "aiops-connector-data",
+        "aiops-diagnosis": "aiops-diagnosis-data",
+        "aiops-notification": "aiops-notification-data",
+    }
+
+    for name, claim in claims.items():
+        deployment = resources[("Deployment", name)]
+        assert deployment["spec"]["replicas"] == 1
+        data_volumes = [
+            volume["persistentVolumeClaim"]["claimName"]
+            for volume in deployment["spec"]["template"]["spec"]["volumes"]
+            if "persistentVolumeClaim" in volume
+        ]
+        assert data_volumes == [claim]
+
+
+def test_connector_gateway_transport_is_explicit_per_profile() -> None:
+    for profile in ("dev-bundled", "dev-external", "dev-disabled", "console-next-mvp"):
+        config = _by_kind_name(_kustomize_docs(f"deploy/k8s/overlays/{profile}"))[
+            ("ConfigMap", "aiops-runtime-config")
+        ]["data"]
+        assert config["AIOPS_CONNECTOR_GATEWAY_URL"] == "http://aiops-gateway:8080"
+        assert config["AIOPS_CONNECTOR_ALLOW_INSECURE_GATEWAY"] == "true"
+
+    rc_config = _by_kind_name(_kustomize_docs("deploy/k8s/overlays/rc-bundled-digest"))[
+        ("ConfigMap", "aiops-runtime-config")
+    ]["data"]
+    assert rc_config["AIOPS_CONNECTOR_GATEWAY_URL"].startswith("https://")
+    assert rc_config["AIOPS_CONNECTOR_ALLOW_INSECURE_GATEWAY"] == "false"
 
 
 def test_bundled_observability_manifest_contains_prometheus_loki_and_payment_api() -> None:
-    docs = _docs("deploy/k8s/observability-bundled.yaml")
+    manifest = "deploy/k8s/bundled/observability-bundled.yaml"
+    docs = _docs(manifest)
     by_name = {(doc["kind"], doc["metadata"]["name"]) for doc in docs}
 
     assert ("Deployment", "aiops-dev-prometheus") in by_name
@@ -260,13 +448,11 @@ def test_bundled_observability_manifest_contains_prometheus_loki_and_payment_api
     assert ("Service", "aiops-dev-loki") in by_name
     assert ("Deployment", "payment-api") in by_name
     assert ("Job", "aiops-loki-synthetic-log") in by_name
-    bundled = Path("deploy/k8s/observability-bundled.yaml").read_text(encoding="utf-8")
+    bundled = Path(manifest).read_text(encoding="utf-8")
     assert "registry.cn-hangzhou.aliyuncs.com/timelessmao/aiops-mcp-prometheus:latest" in bundled
     assert "registry.cn-hangzhou.aliyuncs.com/timelessmao/aiops-mcp-loki:latest" in bundled
     assert SHARED_HUB_REPOSITORY not in bundled
-    assert "payment-api synthetic checkout error" in Path("deploy/k8s/observability-bundled.yaml").read_text(
-        encoding="utf-8"
-    )
+    assert "payment-api synthetic checkout error" in bundled
 
 
 def test_k8s_readme_mentions_profiles_image_digest_validation_and_retention() -> None:
@@ -286,7 +472,6 @@ def test_k8s_readme_mentions_profiles_image_digest_validation_and_retention() ->
     assert RC_IMAGE_SOURCE_RUN in readme
     assert "aiops-loki-synthetic-log-rc" in readme
     assert RC_JOB_NAME in readme
-    assert LEGACY_AIOPS_DIGEST in readme
     assert "prints `replace-me`" in readme
     assert "A retained placeholder Secret is not a valid real configuration" in readme
     assert "<real-feishu-app-id>" in readme
@@ -307,14 +492,15 @@ def test_rendered_profiles_do_not_apply_placeholder_secret_but_reference_runtime
         for deployment_name in (
             "aiops-gateway",
             "aiops-connector",
-            "aiops-hermes",
+            "aiops-diagnosis",
             "aiops-mcp-prometheus",
             "aiops-mcp-loki",
             "aiops-mcp-topology",
         ):
             deployment = rendered[("Deployment", deployment_name)]
             assert deployment["metadata"]["namespace"] == "aiops-dev"
-            env_from = deployment["spec"]["template"]["spec"]["containers"][0]["envFrom"]
+            container = deployment["spec"]["template"]["spec"]["containers"][0]
+            env_from = container["envFrom"]
             assert {"secretRef": {"name": "aiops-runtime-secret", "optional": True}} in env_from
 
 
@@ -455,8 +641,6 @@ def test_rc_digest_overlay_and_readme_reference_current_head_digest_evidence() -
         assert image in overlay
         assert image.split("@", 1)[1] in readme
         assert image in rendered
-    assert LEGACY_AIOPS_DIGEST in readme
-
     assert RC_IMAGE_SOURCE_HEAD in overlay
     assert RC_IMAGE_SOURCE_HEAD in readme
     assert RC_IMAGE_SOURCE_HEAD in rendered

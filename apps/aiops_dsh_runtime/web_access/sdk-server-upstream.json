@@ -1,0 +1,9 @@
+{
+  "package": "@deepseek-ai/dsh-sdk-jsonrpc-server",
+  "version": "0.2.1-rc.2",
+  "source_commit": "332895e",
+  "source_server_sha256": "3dd846373e346f7547e97a73c3eae0f243e7aa77bd34950c540046c73d628479",
+  "tarball_sha256": "b273642db43ec5ec8d4c14607ec796d7ca2176373188fdc5a8b4e4c48c0a241b",
+  "lib_sha256": "55412923f9f7c279f7e0b2a1e2853eaf238f390b3d84046cb9c94dc5f22a1e4a",
+  "patched_sha256": "70abd27c9445d262dacbbd9efad31a23e2638d633dca1db70840a37f7ad3313e"
+}

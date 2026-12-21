@@ -1,0 +1,209 @@
+--- a/lib/client.js
++++ b/lib/client.js
+@@ -705,7 +705,7 @@
+ 			}
+ 		};
+ 		//#endregion
+-		//#region lib/types/client/session-provider.js
++		//#region src/client/session-provider.tsx
+ 		/**
+ 		* Render the selected Session body or its empty branch.
+ 		* @param binding - current Session scope binding.
+@@ -713,11 +713,11 @@
+ 		* @returns the selected Session subtree.
+ 		*/
+ 		function renderSessionArea(binding, { empty, children }) {
+-			if (binding.key === void 0) return (0, react_jsx_runtime.jsx)(react_jsx_runtime.Fragment, { children: empty?.() ?? null });
+-			return (0, react_jsx_runtime.jsx)(react_jsx_runtime.Fragment, { children });
++			if (binding.key === void 0) return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react_jsx_runtime.Fragment, { children: empty?.() ?? null });
++			return /* @__PURE__ */ (0, react_jsx_runtime.jsx)(react_jsx_runtime.Fragment, { children });
+ 		}
+ 		//#endregion
+-		//#region lib/types/client/index.js
++		//#region src/client/index.ts
+ 		/** Session Controller adapter for React selector hooks and Slot scope data. */
+ 		var PendingInteractionDomain = class {
+ 			precedence;
+@@ -767,11 +767,13 @@
+ 			sessions;
+ 			descriptors = [BUILTIN_SOURCE];
+ 			bindings = new WeakMapWithValues();
++			waiting = /* @__PURE__ */ new WeakMap();
+ 			absent;
+ 			current;
+ 			pendingDomains = [];
+ 			pendingSnapshot = /* @__PURE__ */ new Map();
+ 			running = /* @__PURE__ */ new Map();
++			statusBindings = /* @__PURE__ */ new Map();
+ 			completionUnread = /* @__PURE__ */ new Set();
+ 			statusSnapshot = /* @__PURE__ */ new Map();
+ 			statusListeners = /* @__PURE__ */ new Set();
+@@ -812,7 +814,11 @@
+ 						this.reconcileStatus();
+ 					});
+ 					const disposeRemoteStatus = ctx.remote.$on("api-session/status", (sessionId, running) => {
+-						this.observeRunning(sessionId, running);
++						const retained = sessions.retainInfo(sessionId).getSnapshot().referenceCount > 0;
++						const binding = retained ? sessions.binding(sessionId) : void 0;
++						if (binding === void 0 && retained) return;
++						const owner = binding !== void 0 && this.scopedConnection(binding) ? binding : void 0;
++						this.observeRunning(sessionId, owner?.session.getSnapshot().running ?? running);
+ 					});
+ 					this.publishMain();
+ 					this.reconcileStatus();
+@@ -821,6 +827,8 @@
+ 						disposeList();
+ 						disposeStatus();
+ 						disposeRemoteStatus();
++						for (const { stop } of this.statusBindings.values()) stop();
++						this.statusBindings.clear();
+ 						this.disposeMainRetain();
+ 						const records = [...this.bindings.values];
+ 						this.bindings.clear();
+@@ -837,10 +845,51 @@
+ 			bindingSource(reference) {
+ 				if (!this.active) return this.absent;
+ 				if (reference === void 0) return this.absent;
+-				const owner = reference.binding;
++				let owner;
++				try {
++					owner = reference.binding;
++				} catch (error) {
++					if (!(error instanceof Error) || error.message !== "Session reference is not ready") throw error;
++					return this.pendingSource(reference);
++				}
+ 				if (this.sessions.binding(reference.sessionId) !== owner) throw new Error("ui-session: Session reference is not active in this Controller");
+ 				return this.sourceFor(owner);
+ 			}
++			pendingSource(reference) {
++				const existing = this.waiting.get(reference);
++				if (existing !== void 0) return existing;
++				const source = createBindingSource(this.absent.value);
++				this.waiting.set(reference, source);
++				let stopBinding = () => {};
++				let delegated;
++				const update = () => {
++					let next;
++					try {
++						const owner = reference.binding;
++						if (this.active && this.sessions.binding(reference.sessionId) === owner) next = this.sourceFor(owner);
++					} catch {}
++					if (next !== delegated) {
++						stopBinding();
++						delegated = next;
++						stopBinding = next?.subscribe(update) ?? (() => {});
++					}
++					const value = next?.value ?? this.absent.value;
++					if (source.value !== value) {
++						source.value = value;
++						(0, _deepseek_ai_dsh_client_store.notifySubscribers)(source.listeners, "[ui-session] pending binding");
++					}
++				};
++				this.ctx.effect(() => {
++					const stopList = this.sessions.list.subscribe(update);
++					reference.ready.then(update, update);
++					return () => {
++						stopList();
++						stopBinding();
++						source.value = this.absent.value;
++					};
++				}, "ui-session: pending reference");
++				return source;
++			}
+ 			/**
+ 			* Register one Session-scoped standard-source contribution.
+ 			* @param descriptor - static member roster and per-binding resolver.
+@@ -956,11 +1005,32 @@
+ 			reconcileStatus() {
+ 				const list = this.sessions.list.getSnapshot();
+ 				const present = new Set(Object.keys(list.byId));
+-				for (const id of list.ids) {
++				for (const [id, watched] of this.statusBindings) {
++					if (this.sessions.binding(id) === watched.owner) continue;
++					watched.stop();
++					this.statusBindings.delete(id);
++				}
++				for (const id of present) {
++					if (this.sessions.retainInfo(id).getSnapshot().referenceCount === 0) continue;
++					const owner = this.sessions.binding(id);
++					if (owner === void 0 || !this.scopedConnection(owner) || this.statusBindings.has(id)) continue;
++					const observe = () => {
++						if (this.sessions.binding(id) === owner) this.observeRunning(id, owner.session.getSnapshot().running);
++					};
++					this.statusBindings.set(id, {
++						owner,
++						stop: owner.session.subscribe(observe)
++					});
++				}
++				for (const id of /* @__PURE__ */ new Set([...list.ids, ...this.statusBindings.keys()])) {
+ 					const row = list.byId[id];
++					const retained = this.sessions.retainInfo(id).getSnapshot().referenceCount > 0;
++					const binding = retained ? this.sessions.binding(id) : void 0;
++					if (binding === void 0 && retained) continue;
++					const running = binding !== void 0 && this.scopedConnection(binding) ? binding.session.getSnapshot().running : row.running;
+ 					const previous = this.running.get(id);
+-					if (previous === void 0) this.running.set(id, row.running);
+-					else if (previous !== row.running) this.observeRunning(id, row.running);
++					if (previous === void 0) this.running.set(id, running);
++					else if (previous !== running) this.observeRunning(id, running);
+ 				}
+ 				for (const id of present) if (this.isMain(id)) this.completionUnread.delete(id);
+ 				if (list.phase === "ready") for (const id of this.running.keys()) {
+@@ -973,8 +1043,11 @@
+ 			isMain(sessionId) {
+ 				return (this.sessions.list.getSnapshot().byId[sessionId]?.retainedBy.mainView ?? 0) > 0;
+ 			}
++			scopedConnection(binding) {
++				return binding.ctx[_deepseek_ai_cordis.Context.isolate].connection !== this.ctx[_deepseek_ai_cordis.Context.isolate].connection;
++			}
+ 			publishStatus() {
+-				const ids = new Set([
++				const ids = /* @__PURE__ */ new Set([
+ 					...Object.keys(this.sessions.list.getSnapshot().byId),
+ 					...this.running.keys(),
+ 					...this.pendingSnapshot.keys(),
+--- a/lib/types/client/index.d.ts
++++ b/lib/types/client/index.d.ts
+@@ -1,5 +1,5 @@
+ /** Session Controller adapter for React selector hooks and Slot scope data. */
+-import { Service, type Context } from '@deepseek-ai/cordis';
++import { Service, Context } from '@deepseek-ai/cordis';
+ import type { ISessions, SessionBinding, SessionListState, SessionReference, SessionRetainInfo, SessionSnapshot, UseProjection } from '@deepseek-ai/dsh-api-session-controller/client';
+ import type { SessionId } from '@deepseek-ai/dsh-session/types';
+ import type { RemoteEndpoint } from '@deepseek-ai/dsh-api-remote-access/client';
+@@ -134,11 +134,13 @@
+     private readonly sessions;
+     private readonly descriptors;
+     private readonly bindings;
++    private readonly waiting;
+     private readonly absent;
+     private readonly current;
+     private readonly pendingDomains;
+     private pendingSnapshot;
+     private readonly running;
++    private readonly statusBindings;
+     private readonly completionUnread;
+     private statusSnapshot;
+     private readonly statusListeners;
+@@ -161,6 +163,7 @@
+      * @throws when the reference does not belong to the active Controller generation.
+      */
+     bindingSource(reference: SessionReference | undefined): HostObservable<StandardSourceBinding>;
++    private pendingSource;
+     /**
+      * Register one Session-scoped standard-source contribution.
+      * @param descriptor - static member roster and per-binding resolver.
+@@ -183,6 +186,7 @@
+     private observeRunning;
+     private reconcileStatus;
+     private isMain;
++    private scopedConnection;
+     private publishStatus;
+     private createMaterializedBinding;
+     private materialize;
+@@ -196,4 +200,3 @@
+  */
+ export declare function apply(ctx: Context): void;
+ export {};
+-//# sourceMappingURL=index.d.ts.map
+\ No newline at end of file

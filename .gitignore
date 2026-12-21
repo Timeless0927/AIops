@@ -14,6 +14,13 @@ __pycache__/
 .coverage
 htmlcov/
 
+# Frontend caches and build artifacts
+node_modules/
+test-results/
+playwright-report/
+dist/
+*.tsbuildinfo
+
 # Generated analysis artifacts
 graphify-out/
 .graphify_python
@@ -31,6 +38,9 @@ graphify-out/
 
 # Logs
 *.log
+
+# Private task records and local acceptance data
+/.scratch/
 
 # OS / editor
 .DS_Store
